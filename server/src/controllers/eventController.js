@@ -10,11 +10,54 @@ const generateSlug = (title) => {
   return `${title.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
 };
 
+const validateImageUrl = (url) => {
+  if (!url || !String(url).trim()) return '';
+  const trimmed = String(url).trim();
+  if (!/^https?:\/\/.+/.test(trimmed)) {
+    throw new AppError('Poster image URL must be a valid HTTP or HTTPS link.', 400);
+  }
+  return trimmed;
+};
+
+const validateScheduleAndCapacity = ({ startDate, endDate, registrationDeadline, maxCapacity, venue }) => {
+  if (!startDate || !endDate || !registrationDeadline || !maxCapacity) {
+    throw new AppError('Start date, end date, registration deadline, and max capacity are required.', 400);
+  }
+
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+  const deadline = new Date(registrationDeadline);
+  const cap = Number(maxCapacity);
+
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || Number.isNaN(deadline.getTime())) {
+    throw new AppError('Invalid event date or registration deadline format.', 400);
+  }
+
+  if (end <= start) {
+    throw new AppError('Event end date and time must be strictly after start date and time.', 400);
+  }
+
+  if (deadline > start) {
+    throw new AppError('Registration deadline must be before or equal to the event start time.', 400);
+  }
+
+  if (!Number.isInteger(cap) || cap < 1) {
+    throw new AppError('Max capacity must be a positive integer.', 400);
+  }
+
+  if (venue && cap > venue.capacity) {
+    throw new AppError(
+      `Event capacity (${cap}) exceeds ${venue.name} seating capacity (${venue.capacity}).`,
+      400
+    );
+  }
+};
+
 /**
  * Public discovery endpoint: Only returns published/approved events
  */
 export const getEvents = catchAsync(async (req, res) => {
-  const { category, search, department, upcoming, page = 1, limit = 9 } = req.query;
+  const { category, search, department, upcoming, dateFrom, dateTo, page = 1, limit = 9 } = req.query;
 
   const query = {
     status: { $in: [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING, EVENT_STATUS.COMPLETED] }
@@ -24,14 +67,16 @@ export const getEvents = catchAsync(async (req, res) => {
     query.category = category;
   }
 
-  if (department) {
+  if (department && department !== 'All') {
     query.department = department;
   }
 
-  if (search) {
+  if (search && String(search).trim()) {
+    const cleanSearch = String(search).trim();
     query.$or = [
-      { title: { $regex: search, $options: 'i' } },
-      { tags: { $in: [new RegExp(search, 'i')] } }
+      { title: { $regex: cleanSearch, $options: 'i' } },
+      { description: { $regex: cleanSearch, $options: 'i' } },
+      { tags: { $in: [new RegExp(cleanSearch, 'i')] } }
     ];
   }
 
@@ -39,8 +84,14 @@ export const getEvents = catchAsync(async (req, res) => {
     query.endDate = { $gte: new Date() };
   }
 
-  const pageNum = Math.max(1, parseInt(page, 10));
-  const limitNum = Math.max(1, Math.min(50, parseInt(limit, 10)));
+  if (dateFrom || dateTo) {
+    query.startDate = {};
+    if (dateFrom) query.startDate.$gte = new Date(dateFrom);
+    if (dateTo) query.startDate.$lte = new Date(dateTo);
+  }
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.max(1, Math.min(50, parseInt(limit, 10) || 9));
   const skip = (pageNum - 1) * limitNum;
 
   const [events, total] = await Promise.all([
@@ -86,7 +137,6 @@ export const getEventById = catchAsync(async (req, res, next) => {
   const isPubliclyVisible = [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING, EVENT_STATUS.COMPLETED].includes(event.status);
 
   if (!isPubliclyVisible) {
-    // Check if requester is the creator or an Admin
     const isOwner = req.user && event.organizerRef._id.toString() === req.user._id.toString();
     const isAdmin = req.user && req.user.role === ROLES.ADMIN;
 
@@ -132,19 +182,18 @@ export const createProposal = catchAsync(async (req, res, next) => {
     return next(new AppError('Selected venue is invalid or unavailable.', 400));
   }
 
+  const validatedBannerUrl = validateImageUrl(bannerUrl);
   const initialStatus = isDraft ? EVENT_STATUS.DRAFT : EVENT_STATUS.PENDING_APPROVAL;
 
-  // If not saving as draft, validate complete date and capacity fields
   if (!isDraft) {
-    if (!startDate || !endDate || !registrationDeadline || !maxCapacity) {
-      return next(new AppError('Start date, end date, deadline, and capacity are required to submit for review.', 400));
-    }
-    if (new Date(endDate) <= new Date(startDate)) {
-      return next(new AppError('End date must be after start date.', 400));
-    }
-    if (new Date(registrationDeadline) > new Date(startDate)) {
-      return next(new AppError('Registration deadline must be prior to event start.', 400));
-    }
+    validateScheduleAndCapacity({ startDate, endDate, registrationDeadline, maxCapacity, venue });
+  } else if (maxCapacity && Number(maxCapacity) > venue.capacity) {
+    return next(
+      new AppError(
+        `Event capacity (${maxCapacity}) exceeds ${venue.name} seating capacity (${venue.capacity}).`,
+        400
+      )
+    );
   }
 
   const slug = generateSlug(title);
@@ -152,20 +201,20 @@ export const createProposal = catchAsync(async (req, res, next) => {
   const event = await Event.create({
     title: title.trim(),
     slug,
-    description,
+    description: description.trim(),
     category,
     department: department || req.user.department,
     venueRef: venue._id,
     organizerRef: req.user._id,
-    bannerUrl: bannerUrl || undefined,
-    startDate: startDate || new Date(),
-    endDate: endDate || new Date(Date.now() + 3600000),
-    registrationDeadline: registrationDeadline || new Date(),
-    maxCapacity: Number(maxCapacity) || venue.capacity,
+    bannerUrl: validatedBannerUrl,
+    startDate: startDate || new Date(Date.now() + 7 * 24 * 3600000),
+    endDate: endDate || new Date(Date.now() + 7 * 24 * 3600000 + 3600000),
+    registrationDeadline: registrationDeadline || new Date(Date.now() + 6 * 24 * 3600000),
+    maxCapacity: Number(maxCapacity) || Math.min(100, venue.capacity),
     tags: Array.isArray(tags) ? tags : [],
-    eligibility: eligibility || 'Open to all students',
-    facultyCoordinatorName: facultyCoordinatorName || 'TBD',
-    facultyCoordinatorPhone: facultyCoordinatorPhone || '0000000000',
+    eligibility: eligibility?.trim() || 'Open to all enrolled students',
+    facultyCoordinatorName: facultyCoordinatorName?.trim() || 'TBD',
+    facultyCoordinatorPhone: facultyCoordinatorPhone?.trim() || '0000000000',
     status: initialStatus
   });
 
@@ -188,8 +237,18 @@ export const updateProposal = catchAsync(async (req, res, next) => {
     return next(new AppError(`Cannot edit event with current status "${event.status}".`, 400));
   }
 
+  const targetVenueId = req.body.venueId || event.venueRef;
+  const venue = await Venue.findById(targetVenueId);
+  if (!venue || !venue.isAvailable) {
+    return next(new AppError('Selected venue is invalid or unavailable.', 400));
+  }
+
+  if (req.body.bannerUrl !== undefined) {
+    event.bannerUrl = validateImageUrl(req.body.bannerUrl);
+  }
+
   const allowedFields = [
-    'title', 'description', 'category', 'department', 'bannerUrl',
+    'title', 'description', 'category', 'department',
     'startDate', 'endDate', 'registrationDeadline', 'maxCapacity',
     'tags', 'eligibility', 'facultyCoordinatorName', 'facultyCoordinatorPhone'
   ];
@@ -199,12 +258,15 @@ export const updateProposal = catchAsync(async (req, res, next) => {
       event[field] = req.body[field];
     }
   });
+  event.venueRef = venue._id;
 
-  if (req.body.venueId) {
-    const venue = await Venue.findById(req.body.venueId);
-    if (!venue) return next(new AppError('Invalid venue selected.', 400));
-    event.venueRef = venue._id;
-  }
+  validateScheduleAndCapacity({
+    startDate: event.startDate,
+    endDate: event.endDate,
+    registrationDeadline: event.registrationDeadline,
+    maxCapacity: event.maxCapacity,
+    venue
+  });
 
   await event.save();
 
@@ -225,10 +287,18 @@ export const submitDraft = catchAsync(async (req, res, next) => {
     return next(new AppError(`Only DRAFT events can be submitted for approval. Current status: ${event.status}`, 400));
   }
 
-  // Verify all essential fields before moving to review
-  if (!event.startDate || !event.endDate || !event.venueRef || !event.maxCapacity) {
-    return next(new AppError('Please complete date, venue, and capacity information before submitting.', 400));
+  const venue = await Venue.findById(event.venueRef);
+  if (!venue || !venue.isAvailable) {
+    return next(new AppError('Selected venue is currently unavailable.', 400));
   }
+
+  validateScheduleAndCapacity({
+    startDate: event.startDate,
+    endDate: event.endDate,
+    registrationDeadline: event.registrationDeadline,
+    maxCapacity: event.maxCapacity,
+    venue
+  });
 
   event.status = EVENT_STATUS.PENDING_APPROVAL;
   await event.save();
@@ -250,8 +320,18 @@ export const resubmitProposal = catchAsync(async (req, res, next) => {
     return next(new AppError(`Only REJECTED proposals can be resubmitted. Current status: ${event.status}`, 400));
   }
 
+  const targetVenueId = req.body.venueId || event.venueRef;
+  const venue = await Venue.findById(targetVenueId);
+  if (!venue || !venue.isAvailable) {
+    return next(new AppError('Selected venue is invalid or unavailable.', 400));
+  }
+
+  if (req.body.bannerUrl !== undefined) {
+    event.bannerUrl = validateImageUrl(req.body.bannerUrl);
+  }
+
   const allowedFields = [
-    'title', 'description', 'category', 'department', 'bannerUrl',
+    'title', 'description', 'category', 'department',
     'startDate', 'endDate', 'registrationDeadline', 'maxCapacity',
     'tags', 'eligibility', 'facultyCoordinatorName', 'facultyCoordinatorPhone'
   ];
@@ -261,12 +341,15 @@ export const resubmitProposal = catchAsync(async (req, res, next) => {
       event[field] = req.body[field];
     }
   });
+  event.venueRef = venue._id;
 
-  if (req.body.venueId) {
-    const venue = await Venue.findById(req.body.venueId);
-    if (!venue) return next(new AppError('Invalid venue selected.', 400));
-    event.venueRef = venue._id;
-  }
+  validateScheduleAndCapacity({
+    startDate: event.startDate,
+    endDate: event.endDate,
+    registrationDeadline: event.registrationDeadline,
+    maxCapacity: event.maxCapacity,
+    venue
+  });
 
   event.status = EVENT_STATUS.PENDING_APPROVAL;
   event.resubmissionCount += 1;
@@ -293,7 +376,6 @@ export const cancelEvent = catchAsync(async (req, res, next) => {
   event.status = EVENT_STATUS.CANCELLED;
   await event.save();
 
-  // Notify registered participants
   const registrations = await Registration.find({ eventId: event._id, status: 'REGISTERED' });
   const notifications = registrations.map((r) => ({
     recipientId: r.studentId,

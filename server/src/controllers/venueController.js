@@ -109,3 +109,31 @@ export const checkVenueAvailability = catchAsync(async (req, res, next) => {
     }
   });
 });
+
+/**
+ * View upcoming & active bookings for a specific campus venue (Admin / Organizer schedule view)
+ */
+export const getVenueBookings = catchAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const venue = await Venue.findById(id);
+  if (!venue) {
+    return next(new AppError('Venue not found.', 404));
+  }
+
+  const bookings = await Event.find({
+    venueRef: id,
+    status: { $in: ['APPROVED', 'ONGOING', 'PENDING_APPROVAL'] },
+    endDate: { $gte: new Date() }
+  })
+    .populate('organizerRef', 'fullName department email')
+    .select('title category status startDate endDate maxCapacity registeredCount organizerRef')
+    .sort({ startDate: 1 });
+
+  res.status(200).json({
+    success: true,
+    data: {
+      venue,
+      bookings
+    }
+  });
+});

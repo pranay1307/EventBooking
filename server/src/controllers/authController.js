@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { User } from '../models/User.js';
-import { ROLES } from '../config/constants.js';
+import { getOrCreateCampusConfig } from '../models/CampusConfig.js';
+import { ROLES, OTP_CONFIG } from '../config/constants.js';
 import { config } from '../config/environment.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
@@ -15,42 +16,166 @@ import {
   setRefreshTokenCookie,
   clearRefreshTokenCookie
 } from '../services/authService.js';
-import { sendVerificationEmail, sendPasswordResetEmail } from '../services/emailService.js';
+import { sendVerificationOtpEmail, sendPasswordResetEmail } from '../services/emailService.js';
+
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const PHONE_REGEX = /^\d{10}$/;
+const ROLL_REGEX = /^[A-Z0-9]{6,20}$/;
+
+const validatePasswordPolicy = (password) => {
+  if (typeof password !== 'string' || password.length < 8) {
+    return 'Password must be at least 8 characters long.';
+  }
+  if (password.length > 128) {
+    return 'Password cannot exceed 128 characters.';
+  }
+  if (!/[A-Z]/.test(password)) {
+    return 'Password must include at least one uppercase letter.';
+  }
+  if (!/[a-z]/.test(password)) {
+    return 'Password must include at least one lowercase letter.';
+  }
+  if (!/\d/.test(password)) {
+    return 'Password must include at least one digit.';
+  }
+  if (!/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?`~]/.test(password)) {
+    return 'Password must include at least one special character.';
+  }
+  return null;
+};
+
+export const generateSixDigitOtp = () => {
+  return crypto.randomInt(0, 1000000).toString().padStart(OTP_CONFIG.LENGTH, '0');
+};
+
+export const computeOtpDigest = ({ userId, email, challengeId, otp }) => {
+  const payload = `${userId.toString()}:${email.toLowerCase()}:${challengeId}:${otp}:EMAIL_VERIFICATION`;
+  return crypto.createHmac('sha256', config.jwt.otpSecret).update(payload).digest('hex');
+};
+
+const timingSafeDigestEqual = (digestA, digestB) => {
+  if (typeof digestA !== 'string' || typeof digestB !== 'string') return false;
+  if (digestA.length !== digestB.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(digestA, 'hex'), Buffer.from(digestB, 'hex'));
+};
+
+const formatUserResponse = (user) => ({
+  id: user._id,
+  fullName: user.fullName,
+  email: user.email,
+  role: user.role,
+  department: user.department,
+  universityRollNo: user.universityRollNo || '',
+  year: user.year || null,
+  section: user.section || '',
+  phoneNumber: user.phoneNumber || '',
+  avatarUrl: user.avatarUrl,
+  isEmailVerified: user.isEmailVerified,
+  profileComplete:
+    user.role === ROLES.ADMIN ||
+    Boolean(user.fullName && user.email && user.universityRollNo && user.department && user.year && user.section && user.phoneNumber)
+});
 
 export const register = catchAsync(async (req, res, next) => {
-  const { fullName, email, password, universityRollNo, department, year, section, phoneNumber } = req.body;
+  const rawBody = req.body || {};
+  const campusConfig = await getOrCreateCampusConfig();
 
-  if (!fullName || !email || !password || !department || !phoneNumber) {
-    return next(new AppError('Please provide all required fields.', 400));
+  const fullName = typeof rawBody.fullName === 'string' ? rawBody.fullName.trim() : '';
+  const email = typeof rawBody.email === 'string' ? rawBody.email.trim().toLowerCase() : '';
+  const universityRollNo = typeof rawBody.universityRollNo === 'string' ? rawBody.universityRollNo.trim().toUpperCase() : '';
+  const department = typeof rawBody.department === 'string' ? rawBody.department.trim() : '';
+  const rawYear = rawBody.year !== undefined ? rawBody.year : rawBody.academicYear;
+  const year = rawYear === '' || rawYear === null || rawYear === undefined ? NaN : Number(rawYear);
+  const section = typeof rawBody.section === 'string' ? rawBody.section.trim().toUpperCase() : '';
+  const phoneNumber = typeof rawBody.phoneNumber === 'string' ? rawBody.phoneNumber.replace(/\s+/g, '').trim() : '';
+  const password = typeof rawBody.password === 'string' ? rawBody.password : '';
+  const confirmPassword = typeof rawBody.confirmPassword === 'string' ? rawBody.confirmPassword : '';
+
+  const errors = [];
+
+  if (!fullName || fullName.length < 2 || fullName.length > 100) {
+    errors.push({ field: 'fullName', message: 'Full name is required (2-100 characters).' });
   }
 
-  // Validate allowed email domains (e.g. kiet.edu, gmail.com)
-  const emailDomain = email.split('@')[1]?.toLowerCase();
-  const isAllowedDomain = config.campus.allowedEmailDomains.some(
-    allowed => emailDomain === allowed || emailDomain?.endsWith(`.${allowed}`)
-  );
-
-  if (!isAllowedDomain) {
-    return next(
-      new AppError(
-        `Email domain "@${emailDomain}" is not permitted. Please use an official campus email (allowed: ${config.campus.allowedEmailDomains.join(', ')}).`,
-        400
-      )
+  if (!email || !EMAIL_REGEX.test(email)) {
+    errors.push({ field: 'email', message: 'A valid email address is required.' });
+  } else {
+    const emailDomain = email.split('@')[1]?.toLowerCase();
+    const isAllowedDomain = campusConfig.allowedEmailDomains.some(
+      (allowed) => emailDomain === allowed || emailDomain?.endsWith(`.${allowed}`)
     );
+    if (!isAllowedDomain) {
+      errors.push({
+        field: 'email',
+        message: `Email domain "@${emailDomain}" is not permitted. Allowed domains: ${campusConfig.allowedEmailDomains.join(', ')}.`
+      });
+    }
   }
 
-  const existing = await User.findOne({ email: email.toLowerCase() });
-  if (existing) {
-    return next(new AppError('An account with this email already exists.', 409));
+  if (!universityRollNo || !ROLL_REGEX.test(universityRollNo)) {
+    errors.push({
+      field: 'universityRollNo',
+      message: 'University roll number is required (6-20 alphanumeric characters).'
+    });
   }
 
-  // Cryptographic email verification token
-  const rawVerificationToken = crypto.randomBytes(32).toString('hex');
-  const hashedVerificationToken = hashToken(rawVerificationToken);
+  if (!department || !campusConfig.departments.includes(department) || department === 'Administration') {
+    errors.push({ field: 'department', message: 'Please select a valid academic department.' });
+  }
 
-  const newUser = await User.create({
+  if (Number.isNaN(year) || !Number.isInteger(year) || !campusConfig.academicYears.includes(year)) {
+    errors.push({ field: 'year', message: 'Please select a valid academic year.' });
+  }
+
+  if (!section || !campusConfig.sections.includes(section)) {
+    errors.push({ field: 'section', message: 'Please select a valid section.' });
+  }
+
+  if (!phoneNumber || !PHONE_REGEX.test(phoneNumber)) {
+    errors.push({ field: 'phoneNumber', message: 'A valid 10-digit mobile phone number is required.' });
+  }
+
+  const passwordErr = validatePasswordPolicy(password);
+  if (passwordErr) {
+    errors.push({ field: 'password', message: passwordErr });
+  }
+
+  if (!confirmPassword || password !== confirmPassword) {
+    errors.push({ field: 'confirmPassword', message: 'Password confirmation does not match.' });
+  }
+
+  if (errors.length > 0) {
+    const err = new AppError(errors[0].message, 400);
+    err.errors = errors;
+    return next(err);
+  }
+
+  // Uniqueness checks
+  const [existingEmail, existingRoll] = await Promise.all([
+    User.findOne({ email }),
+    User.findOne({ universityRollNo })
+  ]);
+
+  if (existingEmail) {
+    const err = new AppError('An account with this email address already exists.', 409);
+    err.errors = [{ field: 'email', message: 'An account with this email address already exists.' }];
+    return next(err);
+  }
+
+  if (existingRoll) {
+    const err = new AppError('An account with this university roll number already exists.', 409);
+    err.errors = [{ field: 'universityRollNo', message: 'This university roll number is already registered.' }];
+    return next(err);
+  }
+
+  // Create unverified Student user with 6-digit HMAC OTP
+  const otp = generateSixDigitOtp();
+  const challengeId = crypto.randomBytes(16).toString('hex');
+  const now = new Date();
+
+  const newUser = new User({
     fullName,
-    email: email.toLowerCase(),
+    email,
     password,
     role: ROLES.STUDENT, // Strictly forced to Student (Anti-Privilege Escalation)
     universityRollNo,
@@ -58,101 +183,287 @@ export const register = catchAsync(async (req, res, next) => {
     year,
     section,
     phoneNumber,
-    isEmailVerified: false,
-    emailVerificationToken: hashedVerificationToken,
-    emailVerificationExpires: Date.now() + 24 * 60 * 60 * 1000 // 24 hours
+    isEmailVerified: false
   });
 
-  await sendVerificationEmail(newUser.email, rawVerificationToken);
+  newUser.emailOtpChallengeId = challengeId;
+  newUser.emailOtpDigest = computeOtpDigest({
+    userId: newUser._id,
+    email: newUser.email,
+    challengeId,
+    otp
+  });
+  newUser.emailOtpExpires = new Date(now.getTime() + OTP_CONFIG.EXPIRES_IN_MS);
+  newUser.emailOtpAttempts = 0;
+  newUser.emailOtpLastSentAt = now;
+  newUser.emailOtpResendCount = 0;
+  newUser.emailOtpResendWindowStart = now;
+
+  await newUser.save();
+
+  try {
+    await sendVerificationOtpEmail({
+      email: newUser.email,
+      fullName: newUser.fullName,
+      otp,
+      campusName: campusConfig.campusName
+    });
+  } catch (mailErr) {
+    // Keep account unverified, allow immediate Resend OTP retry, and explicitly surface delivery failure
+    await User.updateOne({ _id: newUser._id }, { $unset: { emailOtpLastSentAt: '' } });
+
+    return res.status(503).json({
+      success: false,
+      emailDelivered: false,
+      requiresVerification: true,
+      message: `${mailErr.message} Your account was created in an unverified state — please click "Resend OTP" once email delivery is ready.`,
+      data: {
+        email: newUser.email
+      }
+    });
+  }
 
   res.status(201).json({
     success: true,
-    message: 'Registration successful! Please check your email to verify your account.',
+    emailDelivered: true,
+    requiresVerification: true,
+    message: 'Registration successful! Please enter the 6-digit verification code sent to your email.',
     data: {
-      user: {
-        id: newUser._id,
-        fullName: newUser.fullName,
-        email: newUser.email,
-        role: newUser.role,
-        department: newUser.department,
-        isEmailVerified: newUser.isEmailVerified
-      }
+      user: formatUserResponse(newUser)
     }
   });
 });
 
 export const verifyEmail = catchAsync(async (req, res, next) => {
-  const { token } = req.body;
-  if (!token) {
-    return next(new AppError('Verification token is required.', 400));
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const otp = typeof req.body?.otp === 'string' ? req.body.otp.trim() : '';
+
+  if (!email || !EMAIL_REGEX.test(email)) {
+    return next(new AppError('A valid email address is required for verification.', 400));
   }
 
-  const hashedToken = hashToken(token);
-  const user = await User.findOne({
-    emailVerificationToken: hashedToken,
-    emailVerificationExpires: { $gt: Date.now() }
-  });
+  if (!/^\d{6}$/.test(otp)) {
+    return next(new AppError('Please enter a valid 6-digit numeric OTP.', 400));
+  }
+
+  const user = await User.findOne({ email }).select(
+    '+emailOtpDigest +emailOtpChallengeId +emailOtpExpires +emailOtpAttempts'
+  );
 
   if (!user) {
-    return next(new AppError('Invalid or expired verification token.', 400));
+    return next(new AppError('No account found for this email address.', 404));
   }
 
-  user.isEmailVerified = true;
-  user.emailVerificationToken = undefined;
-  user.emailVerificationExpires = undefined;
-  await user.save();
+  if (user.isEmailVerified) {
+    return next(new AppError('This email address is already verified. Please sign in.', 400));
+  }
+
+  if (!user.emailOtpDigest || !user.emailOtpChallengeId || !user.emailOtpExpires) {
+    return next(new AppError('No active verification OTP found. Please request a new OTP.', 400));
+  }
+
+  if (new Date() > new Date(user.emailOtpExpires)) {
+    return next(new AppError('This OTP has expired (5-minute limit). Please request a new OTP.', 400));
+  }
+
+  if ((user.emailOtpAttempts || 0) >= OTP_CONFIG.MAX_ATTEMPTS) {
+    await User.updateOne(
+      { _id: user._id },
+      { $unset: { emailOtpDigest: '', emailOtpChallengeId: '', emailOtpExpires: '' } }
+    );
+    return next(new AppError('Maximum verification attempts (5) exceeded. Please request a new OTP.', 400));
+  }
+
+  const expectedDigest = computeOtpDigest({
+    userId: user._id,
+    email: user.email,
+    challengeId: user.emailOtpChallengeId,
+    otp
+  });
+
+  if (!timingSafeDigestEqual(user.emailOtpDigest, expectedDigest)) {
+    const incremented = await User.findOneAndUpdate(
+      {
+        _id: user._id,
+        emailOtpChallengeId: user.emailOtpChallengeId
+      },
+      { $inc: { emailOtpAttempts: 1 } },
+      { new: true }
+    ).select('+emailOtpAttempts');
+
+    const attempts = incremented?.emailOtpAttempts || (user.emailOtpAttempts || 0) + 1;
+    if (attempts >= OTP_CONFIG.MAX_ATTEMPTS) {
+      await User.updateOne(
+        { _id: user._id },
+        { $unset: { emailOtpDigest: '', emailOtpChallengeId: '', emailOtpExpires: '' } }
+      );
+      return next(new AppError('Incorrect OTP. Maximum verification attempts exceeded — please request a new OTP.', 400));
+    }
+
+    const remaining = OTP_CONFIG.MAX_ATTEMPTS - attempts;
+    return next(new AppError(`Invalid verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`, 400));
+  }
+
+  // Atomic OTP verification & single-use consumption
+  const verifiedUser = await User.findOneAndUpdate(
+    {
+      _id: user._id,
+      isEmailVerified: false,
+      emailOtpChallengeId: user.emailOtpChallengeId,
+      emailOtpDigest: expectedDigest,
+      emailOtpExpires: { $gt: new Date() },
+      emailOtpAttempts: { $lt: OTP_CONFIG.MAX_ATTEMPTS }
+    },
+    {
+      $set: { isEmailVerified: true },
+      $unset: {
+        emailOtpDigest: '',
+        emailOtpChallengeId: '',
+        emailOtpExpires: '',
+        emailOtpAttempts: '',
+        emailOtpLastSentAt: '',
+        emailOtpResendCount: '',
+        emailOtpResendWindowStart: ''
+      }
+    },
+    { new: true }
+  );
+
+  if (!verifiedUser) {
+    return next(new AppError('OTP has already been used, expired, or superseded by a newer code.', 409));
+  }
 
   res.status(200).json({
     success: true,
-    message: 'College email verified successfully. You can now register for events.',
-    data: { isEmailVerified: true }
+    message: 'Email verified successfully! You can now sign in to your EventNext account.',
+    data: {
+      isEmailVerified: true,
+      email: verifiedUser.email
+    }
   });
 });
 
 export const resendVerification = catchAsync(async (req, res, next) => {
-  const { email } = req.body;
-  if (!email) return next(new AppError('Email is required.', 400));
-
-  const user = await User.findOne({ email: email.toLowerCase() });
-  if (!user) return next(new AppError('User not found.', 404));
-
-  if (user.isEmailVerified) {
-    return next(new AppError('Email is already verified.', 400));
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (!email || !EMAIL_REGEX.test(email)) {
+    return next(new AppError('Please provide a valid email address.', 400));
   }
 
-  const rawVerificationToken = crypto.randomBytes(32).toString('hex');
-  user.emailVerificationToken = hashToken(rawVerificationToken);
-  user.emailVerificationExpires = Date.now() + 24 * 60 * 60 * 1000;
-  await user.save();
+  const user = await User.findOne({ email }).select(
+    '+emailOtpLastSentAt +emailOtpResendCount +emailOtpResendWindowStart'
+  );
 
-  await sendVerificationEmail(user.email, rawVerificationToken);
+  if (!user) {
+    return next(new AppError('No registered account was found with this email address.', 404));
+  }
+
+  if (!user.isActive) {
+    return next(new AppError('This account has been suspended. Please contact an administrator.', 403));
+  }
+
+  if (user.isEmailVerified) {
+    return next(new AppError('This email address is already verified. Please proceed to login.', 400));
+  }
+
+  const now = Date.now();
+  if (user.emailOtpLastSentAt) {
+    const elapsedMs = now - new Date(user.emailOtpLastSentAt).getTime();
+    if (elapsedMs < OTP_CONFIG.RESEND_COOLDOWN_MS) {
+      const retryAfterSeconds = Math.ceil((OTP_CONFIG.RESEND_COOLDOWN_MS - elapsedMs) / 1000);
+      const err = new AppError(`Please wait ${retryAfterSeconds} seconds before requesting another OTP.`, 429);
+      err.retryAfterSeconds = retryAfterSeconds;
+      return next(err);
+    }
+  }
+
+  // Broader per-account resend limit (max 5 resends per 60 minutes)
+  const oneHourMs = 60 * 60 * 1000;
+  let resendCount = user.emailOtpResendCount || 0;
+  let windowStart = user.emailOtpResendWindowStart ? new Date(user.emailOtpResendWindowStart) : new Date(now);
+  if (now - windowStart.getTime() > oneHourMs) {
+    resendCount = 0;
+    windowStart = new Date(now);
+  }
+  if (resendCount >= 5) {
+    return next(new AppError('Hourly OTP resend limit reached for this account. Please try again in an hour.', 429));
+  }
+
+  const campusConfig = await getOrCreateCampusConfig();
+  const otp = generateSixDigitOtp();
+  const challengeId = crypto.randomBytes(16).toString('hex');
+  const digest = computeOtpDigest({
+    userId: user._id,
+    email: user.email,
+    challengeId,
+    otp
+  });
+
+  // Invalidate any previous challenge and store fresh challenge digest
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        emailOtpChallengeId: challengeId,
+        emailOtpDigest: digest,
+        emailOtpExpires: new Date(now + OTP_CONFIG.EXPIRES_IN_MS),
+        emailOtpAttempts: 0,
+        emailOtpLastSentAt: new Date(now),
+        emailOtpResendCount: resendCount + 1,
+        emailOtpResendWindowStart: windowStart
+      }
+    }
+  );
+
+  try {
+    await sendVerificationOtpEmail({
+      email: user.email,
+      fullName: user.fullName,
+      otp,
+      campusName: campusConfig.campusName
+    });
+  } catch (mailErr) {
+    // Allow immediate retry if SMTP failed
+    await User.updateOne({ _id: user._id }, { $unset: { emailOtpLastSentAt: '' } });
+    return next(mailErr);
+  }
 
   res.status(200).json({
     success: true,
-    message: 'Verification token resent successfully.'
+    emailDelivered: true,
+    cooldownSeconds: Math.ceil(OTP_CONFIG.RESEND_COOLDOWN_MS / 1000),
+    message: 'A new 6-digit verification code has been sent to your email.'
   });
 });
 
 export const login = catchAsync(async (req, res, next) => {
-  const { email, password } = req.body;
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
   if (!email || !password) {
-    return next(new AppError('Please provide email and password.', 400));
+    return next(new AppError('Please provide both email and password.', 400));
   }
 
-  const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
+  const user = await User.findOne({ email }).select('+password');
   if (!user || !(await user.comparePassword(password))) {
     return next(new AppError('Invalid email or password.', 401));
   }
 
   if (!user.isActive) {
-    return next(new AppError('Your account has been deactivated. Please contact an administrator.', 401));
+    return next(new AppError('Your account has been suspended. Please contact an administrator.', 401));
   }
 
-  const accessToken = generateAccessToken(user);
-  const rawRefreshToken = generateRefreshToken();
+  if (!user.isEmailVerified) {
+    return res.status(403).json({
+      success: false,
+      requiresVerification: true,
+      email: user.email,
+      message: 'Please verify your email address with the 6-digit OTP before logging in.'
+    });
+  }
 
-  // Create dedicated persistent session record
-  await createSession(user._id, rawRefreshToken, req);
+  const rawRefreshToken = generateRefreshToken();
+  const session = await createSession(user._id, rawRefreshToken, req);
+  const accessToken = generateAccessToken(user, session._id);
 
   setRefreshTokenCookie(res, rawRefreshToken);
 
@@ -160,20 +471,13 @@ export const login = catchAsync(async (req, res, next) => {
     success: true,
     message: 'Login successful',
     data: {
-      user: {
-        id: user._id,
-        fullName: user.fullName,
-        email: user.email,
-        role: user.role,
-        department: user.department,
-        isEmailVerified: user.isEmailVerified
-      },
+      user: formatUserResponse(user),
       accessToken
     }
   });
 });
 
-export const refreshToken = catchAsync(async (req, res, next) => {
+export const refreshToken = catchAsync(async (req, res) => {
   const oldRawToken = req.cookies.refreshToken;
   const { accessToken, refreshToken: newRawToken, user } = await rotateRefreshToken(oldRawToken, req);
 
@@ -184,19 +488,12 @@ export const refreshToken = catchAsync(async (req, res, next) => {
     message: 'Token refreshed successfully',
     data: {
       accessToken,
-      user: {
-        id: user._id,
-        fullName: user.fullName,
-        email: user.email,
-        role: user.role,
-        department: user.department,
-        isEmailVerified: user.isEmailVerified
-      }
+      user: formatUserResponse(user)
     }
   });
 });
 
-export const logout = catchAsync(async (req, res, next) => {
+export const logout = catchAsync(async (req, res) => {
   const rawToken = req.cookies.refreshToken;
   if (rawToken) {
     await revokeSession(rawToken);
@@ -214,18 +511,7 @@ export const getMe = catchAsync(async (req, res) => {
   res.status(200).json({
     success: true,
     data: {
-      user: {
-        id: req.user._id,
-        fullName: req.user.fullName,
-        email: req.user.email,
-        role: req.user.role,
-        department: req.user.department,
-        universityRollNo: req.user.universityRollNo,
-        year: req.user.year,
-        section: req.user.section,
-        phoneNumber: req.user.phoneNumber,
-        isEmailVerified: req.user.isEmailVerified
-      }
+      user: formatUserResponse(req.user)
     }
   });
 });
@@ -236,8 +522,9 @@ export const changePassword = catchAsync(async (req, res, next) => {
     return next(new AppError('Current and new password are required.', 400));
   }
 
-  if (newPassword.length < 8) {
-    return next(new AppError('New password must be at least 8 characters.', 400));
+  const policyErr = validatePasswordPolicy(newPassword);
+  if (policyErr) {
+    return next(new AppError(policyErr, 400));
   }
 
   const user = await User.findById(req.user._id).select('+password');
@@ -246,11 +533,9 @@ export const changePassword = catchAsync(async (req, res, next) => {
   }
 
   user.password = newPassword;
-  await user.save();
+  await user.save({ validateModifiedOnly: true });
 
-  // Invalidate all active sessions across all devices
   await revokeAllUserSessions(user._id);
-
   clearRefreshTokenCookie(res);
 
   res.status(200).json({
@@ -260,14 +545,13 @@ export const changePassword = catchAsync(async (req, res, next) => {
 });
 
 export const forgotPassword = catchAsync(async (req, res, next) => {
-  const { email } = req.body;
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   if (!email) {
     return next(new AppError('Please provide your registered email address.', 400));
   }
 
-  const user = await User.findOne({ email: email.toLowerCase() });
+  const user = await User.findOne({ email });
 
-  // Generic response even if email not found to prevent user enumeration
   if (!user) {
     return res.status(200).json({
       success: true,
@@ -276,9 +560,15 @@ export const forgotPassword = catchAsync(async (req, res, next) => {
   }
 
   const resetToken = crypto.randomBytes(32).toString('hex');
-  user.passwordResetToken = hashToken(resetToken);
-  user.passwordResetExpires = Date.now() + 60 * 60 * 1000; // 1 hour
-  await user.save();
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        passwordResetToken: hashToken(resetToken),
+        passwordResetExpires: new Date(Date.now() + 60 * 60 * 1000)
+      }
+    }
+  );
 
   await sendPasswordResetEmail(user.email, resetToken);
 
@@ -294,8 +584,9 @@ export const resetPassword = catchAsync(async (req, res, next) => {
     return next(new AppError('Token and new password are required.', 400));
   }
 
-  if (newPassword.length < 8) {
-    return next(new AppError('New password must be at least 8 characters.', 400));
+  const policyErr = validatePasswordPolicy(newPassword);
+  if (policyErr) {
+    return next(new AppError(policyErr, 400));
   }
 
   const hashedToken = hashToken(token);
@@ -311,9 +602,8 @@ export const resetPassword = catchAsync(async (req, res, next) => {
   user.password = newPassword;
   user.passwordResetToken = undefined;
   user.passwordResetExpires = undefined;
-  await user.save();
+  await user.save({ validateModifiedOnly: true });
 
-  // Terminate all sessions
   await revokeAllUserSessions(user._id);
   clearRefreshTokenCookie(res);
 

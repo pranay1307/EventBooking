@@ -4,7 +4,8 @@ import {
   getVenueById,
   createVenue,
   updateVenue,
-  checkVenueAvailability
+  checkVenueAvailability,
+  getVenueBookings
 } from '../controllers/venueController.js';
 import { verifyToken, authorizeRoles } from '../middlewares/authMiddleware.js';
 import { ROLES } from '../config/constants.js';
@@ -14,6 +15,7 @@ const router = express.Router();
 router.get('/', getVenues);
 router.get('/:id', getVenueById);
 router.get('/:id/availability', checkVenueAvailability);
+router.get('/:id/bookings', verifyToken, authorizeRoles(ROLES.ADMIN, ROLES.ORGANIZER), getVenueBookings);
 
 // Admin-only management routes
 router.post('/', verifyToken, authorizeRoles(ROLES.ADMIN), createVenue);

@@ -8,6 +8,11 @@ const sessionSchema = new mongoose.Schema(
       required: true,
       index: true
     },
+    familyId: {
+      type: String,
+      required: true,
+      index: true
+    },
     refreshTokenHash: {
       type: String,
       required: true,

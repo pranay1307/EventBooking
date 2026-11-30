@@ -8,6 +8,7 @@ import {
   getAnalyticsOverview,
   getAuditLogs
 } from '../controllers/adminController.js';
+import { updateCampusConfig } from '../controllers/configController.js';
 import { verifyToken, authorizeRoles } from '../middlewares/authMiddleware.js';
 import { ROLES } from '../config/constants.js';
 
@@ -25,5 +26,6 @@ router.patch('/users/:id/status', toggleUserStatus);
 
 router.get('/analytics/overview', getAnalyticsOverview);
 router.get('/audit-logs', getAuditLogs);
+router.put('/config', updateCampusConfig);
 
 export default router;

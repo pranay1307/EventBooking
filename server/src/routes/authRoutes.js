@@ -12,13 +12,18 @@ import {
   resetPassword
 } from '../controllers/authController.js';
 import { verifyToken } from '../middlewares/authMiddleware.js';
-import { authLimiter } from '../middlewares/rateLimiter.js';
+import {
+  authLimiter,
+  otpVerifyIpLimiter,
+  otpVerifyAccountLimiter,
+  otpResendLimiter
+} from '../middlewares/rateLimiter.js';
 
 const router = express.Router();
 
 router.post('/register', authLimiter, register);
-router.post('/verify-email', verifyEmail);
-router.post('/resend-verification', authLimiter, resendVerification);
+router.post('/verify-email', otpVerifyIpLimiter, otpVerifyAccountLimiter, verifyEmail);
+router.post('/resend-verification', authLimiter, otpResendLimiter, resendVerification);
 router.post('/login', authLimiter, login);
 router.post('/refresh-token', refreshToken);
 router.post('/logout', logout);

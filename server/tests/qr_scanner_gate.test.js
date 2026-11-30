@@ -11,28 +11,29 @@ describe('Gate Attendance & Cryptographic QR Verification Tests', () => {
   const studentRoll = '2100290120042';
 
   it('Generates authentic HMAC-SHA256 signature for ticket pass', () => {
-    const hash = generateQRHash(regId, eventId, studentRoll);
+    const hash = generateQRHash(regId, eventId, studentRoll, 1);
     assert.ok(hash, 'Hash must be generated');
     assert.equal(typeof hash, 'string');
     assert.equal(hash.length, 64, 'SHA-256 hex string must be 64 characters');
 
-    // Expected HMAC
+    // Expected HMAC bound to ticketVersion v1
     const expected = crypto
       .createHmac('sha256', secretKey)
-      .update(`${regId}:${eventId}:${studentRoll}`)
+      .update(`${regId}:${eventId}:${studentRoll}:v1`)
       .digest('hex');
 
     assert.equal(hash, expected, 'Generated hash must match expected HMAC signature');
+    assert.notEqual(generateQRHash(regId, eventId, studentRoll, 2), hash, 'Ticket version rotation must invalidate old signature');
   });
 
   it('Detects and rejects tampered QR payloads', () => {
-    const validHash = generateQRHash(regId, eventId, studentRoll);
+    const validHash = generateQRHash(regId, eventId, studentRoll, 1);
 
     // Attacker tampers with student roll to impersonate another attendee
     const tamperedRoll = '2100290129999';
     const recalculatedHash = crypto
       .createHmac('sha256', secretKey)
-      .update(`${regId}:${eventId}:${tamperedRoll}`)
+      .update(`${regId}:${eventId}:${tamperedRoll}:v1`)
       .digest('hex');
 
     assert.notEqual(

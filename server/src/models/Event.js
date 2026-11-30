@@ -42,7 +42,8 @@ const eventSchema = new mongoose.Schema(
     },
     bannerUrl: {
       type: String,
-      default: 'https://images.unsplash.com/photo-1504384308090-c894fdcc538d'
+      trim: true,
+      default: ''
     },
     startDate: {
       type: Date,

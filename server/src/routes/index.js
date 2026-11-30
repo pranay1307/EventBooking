@@ -7,6 +7,7 @@ import registrationRoutes from './registrationRoutes.js';
 import feedbackRoutes from './feedbackRoutes.js';
 import notificationRoutes from './notificationRoutes.js';
 import userRoutes from './userRoutes.js';
+import configRoutes from './configRoutes.js';
 
 const router = express.Router();
 
@@ -20,6 +21,7 @@ router.get('/health', (req, res) => {
   });
 });
 
+router.use('/config', configRoutes);
 router.use('/auth', authRoutes);
 router.use('/events', eventRoutes);
 router.use('/venues', venueRoutes);

@@ -5,10 +5,11 @@ import { User } from '../models/User.js';
 import { Session } from '../models/Session.js';
 import { AppError } from '../utils/appError.js';
 
-export const generateAccessToken = (user) => {
+export const generateAccessToken = (user, sessionId) => {
   return jwt.sign(
     {
-      id: user._id,
+      id: user._id.toString(),
+      sid: sessionId.toString(),
       email: user.email,
       role: user.role,
       department: user.department
@@ -27,17 +28,18 @@ export const hashToken = (token) => {
 };
 
 /**
- * Creates a new active session record
+ * Creates a new active session record bound to a token family
  */
-export const createSession = async (userId, rawRefreshToken, req) => {
+export const createSession = async (userId, rawRefreshToken, req, familyId = null) => {
   const hash = hashToken(rawRefreshToken);
-  const ipAddress = req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown';
-  const userAgent = req.headers['user-agent'] || 'unknown';
+  const ipAddress = req?.ip || req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || 'unknown';
+  const userAgent = req?.headers?.['user-agent'] || 'unknown';
 
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+  const expiresAt = new Date(Date.now() + config.jwt.refreshExpiresInMs);
 
-  return await Session.create({
+  return Session.create({
     userId,
+    familyId: familyId || crypto.randomUUID(),
     refreshTokenHash: hash,
     ipAddress: Array.isArray(ipAddress) ? ipAddress[0] : ipAddress,
     userAgent,
@@ -46,7 +48,7 @@ export const createSession = async (userId, rawRefreshToken, req) => {
 };
 
 /**
- * Rotates refresh token with reuse detection and grace window for concurrent requests
+ * Concurrency-safe, atomic refresh token rotation with family reuse detection.
  */
 export const rotateRefreshToken = async (oldRawToken, req) => {
   if (!oldRawToken) {
@@ -54,52 +56,85 @@ export const rotateRefreshToken = async (oldRawToken, req) => {
   }
 
   const oldHash = hashToken(oldRawToken);
-  const session = await Session.findOne({ refreshTokenHash: oldHash });
+  const now = new Date();
 
-  if (!session) {
-    throw new AppError('Invalid session. Please log in again.', 401);
-  }
+  // Atomically claim and consume the unrevoked, unconsumed session
+  const claimedSession = await Session.findOneAndUpdate(
+    {
+      refreshTokenHash: oldHash,
+      consumedAt: null,
+      isRevoked: false,
+      expiresAt: { $gt: now }
+    },
+    {
+      $set: {
+        consumedAt: now,
+        isRevoked: true
+      }
+    },
+    { new: true }
+  );
 
-  // Reuse Detection: If session was already consumed more than 15s ago, it indicates token theft!
-  if (session.consumedAt) {
-    const elapsedSeconds = (Date.now() - new Date(session.consumedAt).getTime()) / 1000;
-    if (elapsedSeconds > 15) {
-      // Revoke all sessions for this user due to suspected compromise
-      await Session.updateMany({ userId: session.userId }, { isRevoked: true });
-      throw new AppError('Suspicious activity detected. All active sessions have been terminated. Please log in again.', 401);
+  if (!claimedSession) {
+    // Investigate why the atomic claim failed
+    const existingSession = await Session.findOne({ refreshTokenHash: oldHash });
+
+    if (!existingSession) {
+      throw new AppError('Invalid session. Please log in again.', 401);
     }
+
+    if (now > new Date(existingSession.expiresAt)) {
+      throw new AppError('Session has expired. Please log in again.', 401);
+    }
+
+    if (existingSession.consumedAt) {
+      const elapsedMs = Date.now() - new Date(existingSession.consumedAt).getTime();
+      // Grace window (5 seconds) prevents misclassifying concurrent browser requests as token theft
+      if (elapsedMs <= 5000) {
+        const retryErr = new AppError('Concurrent token refresh in progress. Please retry.', 409);
+        retryErr.code = 'REFRESH_RACE_CONFLICT';
+        throw retryErr;
+      }
+
+      // Replay detected outside grace window: revoke the entire session family / user sessions
+      await Session.updateMany(
+        { userId: existingSession.userId, familyId: existingSession.familyId },
+        { $set: { isRevoked: true } }
+      );
+      throw new AppError(
+        'Token reuse detected. This session family has been terminated for your security. Please log in again.',
+        401
+      );
+    }
+
+    if (existingSession.isRevoked) {
+      throw new AppError('Session has been revoked. Please log in again.', 401);
+    }
+
+    throw new AppError('Session refresh denied. Please log in again.', 401);
   }
 
-  if (session.isRevoked) {
-    throw new AppError('Session has been revoked. Please log in again.', 401);
-  }
-
-  if (new Date() > new Date(session.expiresAt)) {
-    throw new AppError('Session has expired. Please log in again.', 401);
-  }
-
-  // Verify user is still active
-  const user = await User.findById(session.userId);
+  // Verify user is still active & email verified
+  const user = await User.findById(claimedSession.userId);
   if (!user || !user.isActive) {
-    session.isRevoked = true;
-    await session.save();
+    await revokeAllUserSessions(claimedSession.userId);
     throw new AppError('Account is inactive or no longer exists.', 401);
   }
 
-  // Mark previous session consumed
-  session.consumedAt = new Date();
-  session.isRevoked = true;
-  await session.save();
+  if (!user.isEmailVerified) {
+    await revokeAllUserSessions(claimedSession.userId);
+    throw new AppError('Email verification is required before maintaining an active session.', 403);
+  }
 
-  // Create new rotated session
+  // Create new rotated session inside the same family
   const newRawRefreshToken = generateRefreshToken();
-  await createSession(user._id, newRawRefreshToken, req);
-
-  const newAccessToken = generateAccessToken(user);
+  const newSession = await createSession(user._id, newRawRefreshToken, req, claimedSession.familyId);
+  const newAccessToken = generateAccessToken(user, newSession._id);
 
   return {
     accessToken: newAccessToken,
     refreshToken: newRawRefreshToken,
+    session: newSession,
     user
   };
 };
@@ -114,10 +149,10 @@ export const revokeSession = async (rawRefreshToken) => {
 };
 
 /**
- * Revokes all sessions for a user (e.g. on password change, password reset, account suspension)
+ * Revokes all sessions for a user (e.g., on password change, password reset, account suspension)
  */
 export const revokeAllUserSessions = async (userId) => {
-  await Session.updateMany({ userId, isRevoked: false }, { isRevoked: true });
+  await Session.updateMany({ userId, isRevoked: false }, { $set: { isRevoked: true } });
 };
 
 export const setRefreshTokenCookie = (res, rawRefreshToken) => {
@@ -126,7 +161,7 @@ export const setRefreshTokenCookie = (res, rawRefreshToken) => {
     secure: config.nodeEnv === 'production',
     sameSite: 'lax',
     path: '/api/v1/auth',
-    maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+    maxAge: config.jwt.refreshExpiresInMs
   });
 };
 

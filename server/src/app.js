@@ -8,7 +8,33 @@ import { errorHandler } from './middlewares/errorMiddleware.js';
 import { verifyCsrfHeader } from './middlewares/csrfMiddleware.js';
 import routes from './routes/index.js';
 
+const sanitizeObject = (obj) => {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) {
+    return obj.map(sanitizeObject);
+  }
+  const clean = {};
+  for (const [key, val] of Object.entries(obj)) {
+    // Strip MongoDB operators and dot-notation keys to prevent NoSQL operator injection
+    if (key.startsWith('$') || key.includes('.')) {
+      continue;
+    }
+    clean[key] = sanitizeObject(val);
+  }
+  return clean;
+};
+
+const noSqlSanitize = (req, res, next) => {
+  if (req.body) req.body = sanitizeObject(req.body);
+  if (req.query) req.query = sanitizeObject(req.query);
+  if (req.params) req.params = sanitizeObject(req.params);
+  next();
+};
+
 const app = express();
+
+// Trust reverse proxy headers (Render / Vercel)
+app.set('trust proxy', 1);
 
 // Security HTTP headers
 app.use(helmet());
@@ -17,7 +43,6 @@ app.use(helmet());
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (such as same-origin proxy, mobile apps, or curl in tests)
       if (!origin || config.corsAllowedOrigins.includes(origin) || origin === config.clientUrl) {
         callback(null, true);
       } else {
@@ -34,6 +59,9 @@ app.use(
 app.use(express.json({ limit: '15kb' }));
 app.use(express.urlencoded({ extended: true, limit: '15kb' }));
 app.use(cookieParser());
+
+// NoSQL operator sanitization
+app.use(noSqlSanitize);
 
 // CSRF Header Verification on state-changing API endpoints
 app.use('/api/v1', verifyCsrfHeader);

@@ -4,21 +4,55 @@ import { Registration } from '../models/Registration.js';
 import { Event } from '../models/Event.js';
 import { User } from '../models/User.js';
 import { Notification } from '../models/Notification.js';
+import { getOrCreateCampusConfig } from '../models/CampusConfig.js';
 import { EVENT_STATUS, REGISTRATION_STATUS, ROLES } from '../config/constants.js';
 import { config } from '../config/environment.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 
-const generateTicketNumber = (eventSlug) => {
+const generateTicketNumber = (eventSlug, prefix = 'EVN') => {
   const yearCode = new Date().getFullYear().toString().slice(-2);
   const cleanSlug = (eventSlug || 'EVT').replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase();
-  const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-  return `KIET-${yearCode}-${cleanSlug}-${randomSuffix}`;
+  const randomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `${prefix}-${yearCode}-${cleanSlug}-${randomSuffix}`;
 };
 
-export const generateQRHash = (regId, eventId, studentRoll) => {
-  const payload = `${regId}:${eventId}:${studentRoll}`;
+export const generateQRHash = (regId, eventId, studentRoll, ticketVersion = 1) => {
+  const payload = `${regId}:${eventId}:${studentRoll}:v${ticketVersion}`;
   return crypto.createHmac('sha256', config.jwt.qrSecret).update(payload).digest('hex');
+};
+
+const timingSafeHashEqual = (hashA, hashB) => {
+  if (typeof hashA !== 'string' || typeof hashB !== 'string') return false;
+  if (hashA.length !== hashB.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(hashA, 'hex'), Buffer.from(hashB, 'hex'));
+  } catch {
+    return false;
+  }
+};
+
+const sanitizeCsvCell = (value) => {
+  const str = value === null || value === undefined ? '' : String(value);
+  // Neutralize Excel/Sheets spreadsheet formula injection (=, +, -, @, tab, CR)
+  const formulaSafe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${formulaSafe.replace(/"/g, '""')}"`;
+};
+
+const validateCheckInEligibility = (event) => {
+  if (![EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING].includes(event.status)) {
+    return `Event is not open for attendance. Current status: ${event.status}`;
+  }
+
+  const now = new Date();
+  const validStartTime = new Date(new Date(event.startDate).getTime() - 60 * 60 * 1000);
+  const validEndTime = new Date(new Date(event.endDate).getTime() + 2 * 60 * 60 * 1000);
+
+  if (now < validStartTime || now > validEndTime) {
+    return `Check-in is only permitted between ${validStartTime.toLocaleString()} and ${validEndTime.toLocaleString()}.`;
+  }
+
+  return null;
 };
 
 /**
@@ -28,6 +62,17 @@ export const registerForEvent = catchAsync(async (req, res, next) => {
   const { eventId } = req.params;
   const userId = req.user._id;
 
+  if (req.user.role === ROLES.STUDENT && !req.user.universityRollNo) {
+    return next(
+      new AppError(
+        'Please complete your university roll number in Profile Settings before registering for events.',
+        400
+      )
+    );
+  }
+
+  const campusConfig = await getOrCreateCampusConfig();
+  const ticketPrefix = campusConfig.ticketPrefix || config.campus.ticketPrefix || 'EVN';
   const session = await mongoose.startSession();
   let registrationDoc;
   let eventDoc;
@@ -50,7 +95,22 @@ export const registerForEvent = catchAsync(async (req, res, next) => {
         throw new AppError('Event has reached maximum seat capacity.', 400);
       }
 
-      // Check for existing registration
+      // Atomically increment registeredCount only while registeredCount < maxCapacity
+      const updatedEvent = await Event.findOneAndUpdate(
+        {
+          _id: eventId,
+          status: EVENT_STATUS.APPROVED,
+          registeredCount: { $lt: event.maxCapacity }
+        },
+        { $inc: { registeredCount: 1 } },
+        { session, new: true }
+      );
+
+      if (!updatedEvent) {
+        throw new AppError('Event has reached maximum seat capacity.', 400);
+      }
+
+      const studentIdentifier = req.user.universityRollNo || req.user.email || 'STAFF';
       let registration = await Registration.findOne({ eventId, studentId: userId }).session(session);
 
       if (registration) {
@@ -61,40 +121,53 @@ export const registerForEvent = catchAsync(async (req, res, next) => {
           throw new AppError('You have already attended this event.', 400);
         }
 
-        // Re-registration Flow: Reactivate cancelled ticket
+        // Re-registration Flow: Issue brand new credentials and increment ticketVersion
+        // Old cancelled QR credentials can NEVER become valid again
+        const nextVersion = (registration.ticketVersion || 1) + 1;
+        registration.ticketVersion = nextVersion;
+        registration.ticketNumber = generateTicketNumber(updatedEvent.slug, ticketPrefix);
+        registration.qrVerificationHash = generateQRHash(
+          registration._id.toString(),
+          updatedEvent._id.toString(),
+          studentIdentifier,
+          nextVersion
+        );
         registration.status = REGISTRATION_STATUS.REGISTERED;
         registration.registeredAt = new Date();
+        registration.checkedInAt = undefined;
+        registration.checkedInBy = undefined;
         await registration.save({ session });
       } else {
-        // First-time registration
-        const ticketNumber = generateTicketNumber(event.slug);
         const tempId = new mongoose.Types.ObjectId();
-        const qrHash = generateQRHash(tempId.toString(), event._id.toString(), req.user.universityRollNo || 'STUDENT');
+        const ticketVersion = 1;
+        const ticketNumber = generateTicketNumber(updatedEvent.slug, ticketPrefix);
+        const qrHash = generateQRHash(
+          tempId.toString(),
+          updatedEvent._id.toString(),
+          studentIdentifier,
+          ticketVersion
+        );
 
         registration = new Registration({
           _id: tempId,
-          eventId: event._id,
+          eventId: updatedEvent._id,
           studentId: userId,
           ticketNumber,
           qrVerificationHash: qrHash,
+          ticketVersion,
           status: REGISTRATION_STATUS.REGISTERED,
           registeredAt: new Date()
         });
         await registration.save({ session });
       }
 
-      // Atomically increment event registered count
-      event.registeredCount += 1;
-      await event.save({ session });
-
       registrationDoc = registration;
-      eventDoc = event;
+      eventDoc = updatedEvent;
     });
   } finally {
     await session.endSession();
   }
 
-  // Idempotent dispatch of notification
   await Notification.create({
     recipientId: userId,
     title: `Registration Confirmed: ${eventDoc.title}`,
@@ -110,13 +183,15 @@ export const registerForEvent = catchAsync(async (req, res, next) => {
       registration: {
         id: registrationDoc._id,
         ticketNumber: registrationDoc.ticketNumber,
+        ticketVersion: registrationDoc.ticketVersion,
         eventId: registrationDoc.eventId,
         status: registrationDoc.status,
         registeredAt: registrationDoc.registeredAt,
         qrPayload: {
           regId: registrationDoc._id,
           eventId: registrationDoc.eventId,
-          studentRoll: req.user.universityRollNo || 'STUDENT',
+          studentRoll: req.user.universityRollNo || req.user.email || 'STAFF',
+          ticketVersion: registrationDoc.ticketVersion,
           hash: registrationDoc.qrVerificationHash
         }
       }
@@ -132,7 +207,6 @@ export const cancelRegistration = catchAsync(async (req, res, next) => {
   const userId = req.user._id;
 
   const session = await mongoose.startSession();
-  let cancelledRegistration;
 
   try {
     await session.withTransaction(async () => {
@@ -143,24 +217,28 @@ export const cancelRegistration = catchAsync(async (req, res, next) => {
         throw new AppError('Registrations cannot be cancelled after the deadline has passed.', 400);
       }
 
-      const registration = await Registration.findOne({
-        eventId,
-        studentId: userId,
-        status: REGISTRATION_STATUS.REGISTERED
-      }).session(session);
+      const registration = await Registration.findOneAndUpdate(
+        {
+          eventId,
+          studentId: userId,
+          status: REGISTRATION_STATUS.REGISTERED
+        },
+        {
+          $set: { status: REGISTRATION_STATUS.CANCELLED }
+        },
+        { session, new: true }
+      );
 
       if (!registration) {
         throw new AppError('Active registration not found for this event.', 404);
       }
 
-      registration.status = REGISTRATION_STATUS.CANCELLED;
-      await registration.save({ session });
-
-      // Decrement capacity
-      event.registeredCount = Math.max(0, event.registeredCount - 1);
-      await event.save({ session });
-
-      cancelledRegistration = registration;
+      // Safely decrement capacity preventing negative registeredCount
+      await Event.updateOne(
+        { _id: eventId, registeredCount: { $gt: 0 } },
+        { $inc: { registeredCount: -1 } },
+        { session }
+      );
     });
   } finally {
     await session.endSession();
@@ -194,13 +272,16 @@ export const getMyPasses = catchAsync(async (req, res) => {
     })
     .sort({ registeredAt: -1 });
 
+  const studentIdentifier = req.user.universityRollNo || req.user.email || 'STAFF';
+
   const passesWithPayload = registrations.map((r) => {
     const doc = r.toObject();
-    if (r.eventId) {
+    if (r.eventId && r.status !== REGISTRATION_STATUS.CANCELLED) {
       doc.qrPayload = {
         regId: r._id,
         eventId: r.eventId._id,
-        studentRoll: req.user.universityRollNo || 'STUDENT',
+        studentRoll: studentIdentifier,
+        ticketVersion: r.ticketVersion || 1,
         hash: r.qrVerificationHash
       };
     }
@@ -214,7 +295,7 @@ export const getMyPasses = catchAsync(async (req, res) => {
 });
 
 /**
- * Organizer Roster Management with Search and Filters
+ * Organizer Roster Management: DB-level filtering BEFORE pagination so counts & pages are always accurate
  */
 export const getEventRoster = catchAsync(async (req, res) => {
   const { eventId } = req.params;
@@ -226,35 +307,45 @@ export const getEventRoster = catchAsync(async (req, res) => {
     query.status = status;
   }
 
-  const pageNum = Math.max(1, parseInt(page, 10));
-  const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10)));
+  if (search && String(search).trim()) {
+    const cleanSearch = String(search).trim();
+    const matchingUsers = await User.find({
+      $or: [
+        { fullName: { $regex: cleanSearch, $options: 'i' } },
+        { email: { $regex: cleanSearch, $options: 'i' } },
+        { universityRollNo: { $regex: cleanSearch, $options: 'i' } }
+      ]
+    }).select('_id');
+
+    const userIds = matchingUsers.map((u) => u._id);
+    query.$or = [
+      { ticketNumber: { $regex: cleanSearch, $options: 'i' } },
+      { studentId: { $in: userIds } }
+    ];
+  }
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
   const skip = (pageNum - 1) * limitNum;
 
-  let rosterQuery = Registration.find(query)
-    .populate('studentId', 'fullName email universityRollNo department year phoneNumber')
-    .sort({ registeredAt: -1 });
-
-  const [roster, total] = await Promise.all([
-    rosterQuery.skip(skip).limit(limitNum),
-    Registration.countDocuments(query)
+  const [roster, total, attendedTotal, registeredTotal] = await Promise.all([
+    Registration.find(query)
+      .populate('studentId', 'fullName email universityRollNo department year section phoneNumber')
+      .sort({ registeredAt: -1 })
+      .skip(skip)
+      .limit(limitNum),
+    Registration.countDocuments(query),
+    Registration.countDocuments({ eventId, status: REGISTRATION_STATUS.ATTENDED }),
+    Registration.countDocuments({ eventId, status: { $in: [REGISTRATION_STATUS.REGISTERED, REGISTRATION_STATUS.ATTENDED] } })
   ]);
-
-  // In-memory search filter if search term is provided (matching student details)
-  let filtered = roster;
-  if (search) {
-    const s = search.toLowerCase();
-    filtered = roster.filter(
-      (r) =>
-        r.studentId?.fullName?.toLowerCase().includes(s) ||
-        r.studentId?.email?.toLowerCase().includes(s) ||
-        r.studentId?.universityRollNo?.toLowerCase().includes(s) ||
-        r.ticketNumber?.toLowerCase().includes(s)
-    );
-  }
 
   res.status(200).json({
     success: true,
-    data: filtered,
+    data: roster,
+    summary: {
+      totalActiveRegistrations: registeredTotal,
+      totalAttended: attendedTotal
+    },
     pagination: {
       currentPage: pageNum,
       totalPages: Math.ceil(total / limitNum) || 1,
@@ -264,42 +355,56 @@ export const getEventRoster = catchAsync(async (req, res) => {
 });
 
 /**
- * Export Attendee List as CSV
+ * Export Attendee List as CSV with formula injection neutralization
  */
-export const exportAttendeeCSV = catchAsync(async (req, res, next) => {
+export const exportAttendeeCSV = catchAsync(async (req, res) => {
   const { eventId } = req.params;
   const event = req.event;
 
   const roster = await Registration.find({ eventId })
-    .populate('studentId', 'fullName email universityRollNo department year phoneNumber')
+    .populate('studentId', 'fullName email universityRollNo department year section phoneNumber')
     .sort({ registeredAt: 1 });
 
-  const headers = ['Ticket Number', 'Full Name', 'University Roll No', 'Email', 'Department', 'Year', 'Phone', 'Status', 'Registered At', 'Checked-In At'];
+  const headers = [
+    'Ticket Number',
+    'Full Name',
+    'University Roll No',
+    'Email',
+    'Department',
+    'Year',
+    'Section',
+    'Phone',
+    'Status',
+    'Registered At',
+    'Checked-In At'
+  ];
 
-  const rows = roster.map((r) => [
-    `"${r.ticketNumber}"`,
-    `"${r.studentId?.fullName || 'N/A'}"`,
-    `"${r.studentId?.universityRollNo || 'N/A'}"`,
-    `"${r.studentId?.email || 'N/A'}"`,
-    `"${r.studentId?.department || 'N/A'}"`,
-    `"${r.studentId?.year || 'N/A'}"`,
-    `"${r.studentId?.phoneNumber || 'N/A'}"`,
-    `"${r.status}"`,
-    `"${r.registeredAt ? new Date(r.registeredAt).toISOString() : ''}"`,
-    `"${r.checkedInAt ? new Date(r.checkedInAt).toISOString() : ''}"`
-  ]);
+  const rows = roster.map((r) =>
+    [
+      sanitizeCsvCell(r.ticketNumber),
+      sanitizeCsvCell(r.studentId?.fullName || 'N/A'),
+      sanitizeCsvCell(r.studentId?.universityRollNo || 'N/A'),
+      sanitizeCsvCell(r.studentId?.email || 'N/A'),
+      sanitizeCsvCell(r.studentId?.department || 'N/A'),
+      sanitizeCsvCell(r.studentId?.year || 'N/A'),
+      sanitizeCsvCell(r.studentId?.section || 'N/A'),
+      sanitizeCsvCell(r.studentId?.phoneNumber || 'N/A'),
+      sanitizeCsvCell(r.status),
+      sanitizeCsvCell(r.registeredAt ? new Date(r.registeredAt).toISOString() : ''),
+      sanitizeCsvCell(r.checkedInAt ? new Date(r.checkedInAt).toISOString() : '')
+    ].join(',')
+  );
 
-  const csvContent = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
-
+  const csvContent = [headers.map(sanitizeCsvCell).join(','), ...rows].join('\n');
   const filename = `${(event.title || 'Event').replace(/[^a-zA-Z0-9_-]/g, '_')}_Attendees.csv`;
 
-  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.status(200).send(csvContent);
 });
 
 /**
- * Live In-Browser Gate Scanner (5-Point Security Verification)
+ * Live In-Browser Gate Scanner (Full Cryptographic & State Verification)
  */
 export const scanQRCode = catchAsync(async (req, res, next) => {
   const { eventId } = req.params;
@@ -311,16 +416,17 @@ export const scanQRCode = catchAsync(async (req, res, next) => {
 
   const event = req.event;
 
-  // 1. Event Status Check
-  if (![EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING].includes(event.status)) {
+  // 1. Event Status & Check-in Time Window
+  const eligibilityErr = validateCheckInEligibility(event);
+  if (eligibilityErr) {
     return res.status(400).json({
       success: false,
       status: 'INVALID',
-      message: `Event is not open for attendance. Current status: ${event.status}`
+      message: eligibilityErr
     });
   }
 
-  // 2. Event Match Check
+  // 2. Event Identity Match Check
   if (qrPayload.eventId && qrPayload.eventId.toString() !== event._id.toString()) {
     return res.status(400).json({
       success: false,
@@ -329,22 +435,41 @@ export const scanQRCode = catchAsync(async (req, res, next) => {
     });
   }
 
-  // 3. Time Window Validation (From 60 minutes before start through event end + 2 hours)
-  const now = new Date();
-  const validStartTime = new Date(new Date(event.startDate).getTime() - 60 * 60 * 1000);
-  const validEndTime = new Date(new Date(event.endDate).getTime() + 2 * 60 * 60 * 1000);
+  // 3. Look up registration + verify active ticketVersion & student identity before HMAC validation
+  const ticketRecord = await Registration.findOne({ _id: qrPayload.regId, eventId: event._id }).populate(
+    'studentId',
+    'fullName universityRollNo email department year section'
+  );
 
-  if (now < validStartTime || now > validEndTime) {
+  if (!ticketRecord) {
     return res.status(400).json({
       success: false,
       status: 'INVALID',
-      message: `Check-in is only permitted on event day between ${validStartTime.toLocaleTimeString()} and ${validEndTime.toLocaleTimeString()}.`
+      message: 'Registration record not found for this event.'
     });
   }
 
-  // 4. HMAC-SHA256 Authenticity Signature Verification
-  const expectedHash = generateQRHash(qrPayload.regId, event._id.toString(), qrPayload.studentRoll || 'STUDENT');
-  if (expectedHash !== qrPayload.hash) {
+  const payloadVersion = Number(qrPayload.ticketVersion || 1);
+  const currentVersion = ticketRecord.ticketVersion || 1;
+  if (payloadVersion !== currentVersion) {
+    return res.status(400).json({
+      success: false,
+      status: 'INVALID',
+      message: 'This QR pass version has been superseded or invalidated. Please use your latest ticket.'
+    });
+  }
+
+  // 4. Constant-time HMAC-SHA256 Authenticity Signature Verification
+  const expectedStudentIdentifier =
+    ticketRecord.studentId?.universityRollNo || ticketRecord.studentId?.email || qrPayload.studentRoll || 'STAFF';
+  const expectedHash = generateQRHash(
+    ticketRecord._id.toString(),
+    event._id.toString(),
+    expectedStudentIdentifier,
+    currentVersion
+  );
+
+  if (!timingSafeHashEqual(expectedHash, qrPayload.hash) || !timingSafeHashEqual(ticketRecord.qrVerificationHash, qrPayload.hash)) {
     return res.status(400).json({
       success: false,
       status: 'INVALID',
@@ -355,47 +480,44 @@ export const scanQRCode = catchAsync(async (req, res, next) => {
   // 5. Atomic Gate Attendance Check-in
   const updatedRegistration = await Registration.findOneAndUpdate(
     {
-      _id: qrPayload.regId,
+      _id: ticketRecord._id,
       eventId: event._id,
-      status: REGISTRATION_STATUS.REGISTERED // ATOMIC GUARD: Must be currently REGISTERED
+      ticketVersion: currentVersion,
+      status: REGISTRATION_STATUS.REGISTERED
     },
     {
-      status: REGISTRATION_STATUS.ATTENDED,
-      checkedInAt: new Date(),
-      checkedInBy: req.user._id
+      $set: {
+        status: REGISTRATION_STATUS.ATTENDED,
+        checkedInAt: new Date(),
+        checkedInBy: req.user._id
+      }
     },
     { new: true }
-  ).populate('studentId', 'fullName universityRollNo department year');
+  ).populate('studentId', 'fullName universityRollNo department year section');
 
   if (!updatedRegistration) {
-    // Investigate failure reason
-    const existing = await Registration.findOne({ _id: qrPayload.regId, eventId: event._id })
-      .populate('studentId', 'fullName universityRollNo department');
-
-    if (!existing) {
-      return res.status(400).json({
-        success: false,
-        status: 'INVALID',
-        message: 'Registration record not found for this event.'
-      });
-    }
-
-    if (existing.status === REGISTRATION_STATUS.ATTENDED) {
+    if (ticketRecord.status === REGISTRATION_STATUS.ATTENDED) {
       return res.status(409).json({
         success: false,
         status: 'DUPLICATE',
-        message: `Already checked in at ${new Date(existing.checkedInAt).toLocaleTimeString()}`,
-        attendee: existing.studentId
+        message: `Already checked in at ${new Date(ticketRecord.checkedInAt).toLocaleTimeString()}`,
+        attendee: ticketRecord.studentId
       });
     }
 
-    if (existing.status === REGISTRATION_STATUS.CANCELLED) {
+    if (ticketRecord.status === REGISTRATION_STATUS.CANCELLED) {
       return res.status(400).json({
         success: false,
         status: 'INVALID',
-        message: 'This registration was previously cancelled by the student.'
+        message: 'This registration was cancelled by the student.'
       });
     }
+
+    return res.status(400).json({
+      success: false,
+      status: 'INVALID',
+      message: 'Pass cannot be checked in.'
+    });
   }
 
   return res.status(200).json({
@@ -407,43 +529,72 @@ export const scanQRCode = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Manual Fallback Check-in by University Roll Number
+ * Atomic Manual Fallback Check-in by University Roll Number
+ * Enforces identical event-status, time-window, ownership, and duplicate rules as QR check-in.
  */
 export const manualCheckIn = catchAsync(async (req, res, next) => {
   const { eventId } = req.params;
   const { universityRollNo } = req.body;
+  const event = req.event;
 
-  if (!universityRollNo) {
+  if (!universityRollNo || !String(universityRollNo).trim()) {
     return next(new AppError('University Roll Number is required for manual check-in.', 400));
   }
 
-  const student = await User.findOne({ universityRollNo: universityRollNo.trim().toUpperCase() });
+  const eligibilityErr = validateCheckInEligibility(event);
+  if (eligibilityErr) {
+    return res.status(400).json({
+      success: false,
+      status: 'INVALID',
+      message: eligibilityErr
+    });
+  }
+
+  const student = await User.findOne({
+    universityRollNo: String(universityRollNo).trim().toUpperCase()
+  }).select('fullName universityRollNo department year section');
+
   if (!student) {
     return next(new AppError('Student with this roll number not found in directory.', 404));
   }
 
-  const registration = await Registration.findOne({ eventId, studentId: student._id });
-  if (!registration) {
-    return next(new AppError('Student is not registered for this event.', 404));
-  }
+  const checkedInRegistration = await Registration.findOneAndUpdate(
+    {
+      eventId,
+      studentId: student._id,
+      status: REGISTRATION_STATUS.REGISTERED
+    },
+    {
+      $set: {
+        status: REGISTRATION_STATUS.ATTENDED,
+        checkedInAt: new Date(),
+        checkedInBy: req.user._id
+      }
+    },
+    { new: true }
+  );
 
-  if (registration.status === REGISTRATION_STATUS.ATTENDED) {
-    return res.status(409).json({
-      success: false,
-      status: 'DUPLICATE',
-      message: `Already checked in at ${new Date(registration.checkedInAt).toLocaleTimeString()}`,
-      attendee: student
-    });
-  }
+  if (!checkedInRegistration) {
+    const existing = await Registration.findOne({ eventId, studentId: student._id });
+    if (!existing) {
+      return next(new AppError('Student is not registered for this event.', 404));
+    }
 
-  if (registration.status === REGISTRATION_STATUS.CANCELLED) {
-    return next(new AppError('This student registration was cancelled.', 400));
-  }
+    if (existing.status === REGISTRATION_STATUS.ATTENDED) {
+      return res.status(409).json({
+        success: false,
+        status: 'DUPLICATE',
+        message: `Already checked in at ${new Date(existing.checkedInAt).toLocaleTimeString()}`,
+        attendee: student
+      });
+    }
 
-  registration.status = REGISTRATION_STATUS.ATTENDED;
-  registration.checkedInAt = new Date();
-  registration.checkedInBy = req.user._id;
-  await registration.save();
+    if (existing.status === REGISTRATION_STATUS.CANCELLED) {
+      return next(new AppError('This student registration was cancelled.', 400));
+    }
+
+    return next(new AppError('Unable to complete manual check-in.', 400));
+  }
 
   res.status(200).json({
     success: true,

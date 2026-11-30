@@ -1,6 +1,12 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-import { ROLES, DEPARTMENTS } from '../config/constants.js';
+import { ROLES, DEPARTMENTS, ACADEMIC_YEARS } from '../config/constants.js';
+
+const normalizeOptionalRollNo = (v) => {
+  if (typeof v !== 'string') return undefined;
+  const trimmed = v.trim().toUpperCase();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
 
 const userSchema = new mongoose.Schema(
   {
@@ -8,14 +14,16 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Full name is required'],
       trim: true,
+      minlength: [2, 'Full name must be at least 2 characters'],
       maxlength: [100, 'Name cannot exceed 100 characters']
     },
     email: {
       type: String,
-      required: [true, 'College email is required'],
+      required: [true, 'Email address is required'],
       unique: true,
       lowercase: true,
-      trim: true
+      trim: true,
+      match: [/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/, 'Please provide a valid email address']
     },
     password: {
       type: String,
@@ -32,16 +40,35 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
-    emailVerificationToken: {
+    // 6-digit Email OTP challenge fields (never persisted in plaintext)
+    emailOtpDigest: {
       type: String,
       select: false
     },
-    emailVerificationExpires: {
+    emailOtpChallengeId: {
+      type: String,
+      select: false
+    },
+    emailOtpExpires: {
       type: Date,
       select: false
     },
-    refreshTokenHash: {
-      type: String,
+    emailOtpAttempts: {
+      type: Number,
+      default: 0,
+      select: false
+    },
+    emailOtpLastSentAt: {
+      type: Date,
+      select: false
+    },
+    emailOtpResendCount: {
+      type: Number,
+      default: 0,
+      select: false
+    },
+    emailOtpResendWindowStart: {
+      type: Date,
       select: false
     },
     passwordResetToken: {
@@ -54,9 +81,22 @@ const userSchema = new mongoose.Schema(
     },
     universityRollNo: {
       type: String,
-      sparse: true,
+      set: normalizeOptionalRollNo,
       trim: true,
-      uppercase: true
+      uppercase: true,
+      required: [
+        function () {
+          return this.isNew && this.role === ROLES.STUDENT;
+        },
+        'University roll number is required for student accounts'
+      ],
+      validate: {
+        validator: function (val) {
+          if (!val) return !(this.isNew && this.role === ROLES.STUDENT);
+          return /^[A-Z0-9]{6,20}$/.test(val);
+        },
+        message: 'University roll number must be 6-20 alphanumeric characters'
+      }
     },
     department: {
       type: String,
@@ -65,17 +105,31 @@ const userSchema = new mongoose.Schema(
     },
     year: {
       type: Number,
-      enum: [1, 2, 3, 4]
+      enum: ACADEMIC_YEARS,
+      required: [
+        function () {
+          return this.isNew && this.role === ROLES.STUDENT;
+        },
+        'Academic year is required for student accounts'
+      ]
     },
     section: {
       type: String,
       trim: true,
-      maxlength: 5
+      uppercase: true,
+      maxlength: [5, 'Section cannot exceed 5 characters'],
+      required: [
+        function () {
+          return this.isNew && this.role === ROLES.STUDENT;
+        },
+        'Section is required for student accounts'
+      ]
     },
     phoneNumber: {
       type: String,
       required: [true, 'Phone number is required'],
-      trim: true
+      trim: true,
+      match: [/^\d{10}$/, 'Phone number must be a valid 10-digit mobile number']
     },
     avatarUrl: {
       type: String,
@@ -90,6 +144,30 @@ const userSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+// Partial unique index enforces unique non-empty student roll numbers while allowing Admin accounts without roll numbers
+userSchema.index(
+  { universityRollNo: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      universityRollNo: { $exists: true, $type: 'string', $gt: '' }
+    }
+  }
+);
+
+userSchema.virtual('profileComplete').get(function () {
+  if (this.role === ROLES.ADMIN) return true;
+  return Boolean(
+    this.fullName &&
+      this.email &&
+      this.universityRollNo &&
+      this.department &&
+      this.year &&
+      this.section &&
+      this.phoneNumber
+  );
+});
 
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();

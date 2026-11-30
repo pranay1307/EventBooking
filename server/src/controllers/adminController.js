@@ -122,6 +122,13 @@ export const reviewProposal = catchAsync(async (req, res, next) => {
           throw new AppError('Selected venue is currently decommissioned or unavailable.', 400);
         }
 
+        if (event.maxCapacity > venue.capacity) {
+          throw new AppError(
+            `Event capacity (${event.maxCapacity}) exceeds ${venue.name} maximum seating capacity (${venue.capacity}).`,
+            400
+          );
+        }
+
         // Interval Overlap Condition: existingStart < requestedEnd AND existingEnd > requestedStart
         const conflictingBooking = await Event.findOne({
           _id: { $ne: event._id },
