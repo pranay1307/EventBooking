@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+﻿import mongoose from 'mongoose';
 import { config } from '../config/environment.js';
 import { User } from '../models/User.js';
 import { ROLES } from '../config/constants.js';
@@ -14,7 +14,7 @@ const seedAdmin = async () => {
     }
 
     console.log('[Seeder] Connecting to MongoDB...');
-    await mongoose.connect(config.mongoUri, { dbName: 'eventnext' });
+    await mongoose.connect(config.mongoUri, { dbName: 'EventNest' });
     console.log('[Seeder] Connected successfully.');
 
     const adminEmail = config.adminSeed.email.toLowerCase();

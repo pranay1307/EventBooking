@@ -1,4 +1,4 @@
-import dotenv from 'dotenv';
+﻿import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -92,13 +92,19 @@ export const config = {
     from: (() => {
       const raw = (process.env.EMAIL_FROM || '').trim();
       const user = (process.env.SMTP_USER || '').trim();
-      if (!raw) return user ? `EventNext <${user}>` : 'EventNext <noreply@eventnext.edu>';
+      if (!raw) return user ? `EventNest <${user}>` : 'EventNest <noreply@EventNest.edu>';
       if (raw.includes('<') && raw.includes('>')) return raw;
       const parts = raw.split(/\s+/);
       const emailPart = parts.find((p) => p.includes('@')) || user;
-      const namePart = parts.filter((p) => p !== emailPart).join(' ') || 'EventNext';
+      const namePart = parts.filter((p) => p !== emailPart).join(' ') || 'EventNest';
       return `"${namePart}" <${emailPart}>`;
     })()
+  },
+
+  cloudinary: {
+    cloudName: (process.env.CLOUDINARY_CLOUD_NAME || '').trim(),
+    apiKey: (process.env.CLOUDINARY_API_KEY || '').trim(),
+    apiSecret: (process.env.CLOUDINARY_API_SECRET || '').trim()
   },
 
   adminSeed: {

@@ -79,6 +79,36 @@ const userSchema = new mongoose.Schema(
       type: Date,
       select: false
     },
+    // Dedicated Password Reset 6-Digit OTP fields (EN-010)
+    passwordResetOtpDigest: {
+      type: String,
+      select: false
+    },
+    passwordResetOtpChallengeId: {
+      type: String,
+      select: false
+    },
+    passwordResetOtpExpires: {
+      type: Date,
+      select: false
+    },
+    passwordResetOtpAttempts: {
+      type: Number,
+      default: 0,
+      select: false
+    },
+    passwordResetOtpLastSentAt: {
+      type: Date,
+      select: false
+    },
+    passwordResetAuthToken: {
+      type: String,
+      select: false
+    },
+    passwordResetAuthExpires: {
+      type: Date,
+      select: false
+    },
     universityRollNo: {
       type: String,
       set: normalizeOptionalRollNo,
@@ -133,11 +163,23 @@ const userSchema = new mongoose.Schema(
     },
     avatarUrl: {
       type: String,
-      default: 'https://api.dicebear.com/7.x/identicon/svg?seed=EventNext'
+      default: 'https://api.dicebear.com/7.x/identicon/svg?seed=EventNest'
     },
     isActive: {
       type: Boolean,
       default: true
+    },
+    suspensionReason: {
+      type: String,
+      default: null
+    },
+    suspendedAt: {
+      type: Date,
+      default: null
+    },
+    reactivatedAt: {
+      type: Date,
+      default: null
     }
   },
   {

@@ -2,6 +2,7 @@ import { Event } from '../models/Event.js';
 import { Venue } from '../models/Venue.js';
 import { Registration } from '../models/Registration.js';
 import { Notification } from '../models/Notification.js';
+import { Feedback } from '../models/Feedback.js';
 import { EVENT_STATUS, ROLES } from '../config/constants.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
@@ -98,6 +99,7 @@ export const getEvents = catchAsync(async (req, res) => {
     Event.find(query)
       .populate('venueRef', 'name block capacity amenities')
       .populate('organizerRef', 'fullName email department')
+      .populate('clubRef', 'name slug logoUrl organizationType')
       .sort({ startDate: 1 })
       .skip(skip)
       .limit(limitNum),
@@ -127,7 +129,8 @@ export const getEventById = catchAsync(async (req, res, next) => {
 
   const event = await Event.findOne(query)
     .populate('venueRef', 'name block capacity amenities')
-    .populate('organizerRef', 'fullName email department phoneNumber');
+    .populate('organizerRef', 'fullName email department phoneNumber')
+    .populate('clubRef', 'name slug logoUrl organizationType description');
 
   if (!event) {
     return next(new AppError('Event not found.', 404));
@@ -160,8 +163,11 @@ export const createProposal = catchAsync(async (req, res, next) => {
     description,
     category,
     department,
+    clubId,
     venueId,
     bannerUrl,
+    posterUrl,
+    logoUrl,
     startDate,
     endDate,
     registrationDeadline,
@@ -206,7 +212,10 @@ export const createProposal = catchAsync(async (req, res, next) => {
     department: department || req.user.department,
     venueRef: venue._id,
     organizerRef: req.user._id,
-    bannerUrl: validatedBannerUrl,
+    clubRef: clubId || undefined,
+    bannerUrl: validatedBannerUrl || posterUrl,
+    posterUrl: posterUrl || validatedBannerUrl,
+    logoUrl: logoUrl || undefined,
     startDate: startDate || new Date(Date.now() + 7 * 24 * 3600000),
     endDate: endDate || new Date(Date.now() + 7 * 24 * 3600000 + 3600000),
     registrationDeadline: registrationDeadline || new Date(Date.now() + 6 * 24 * 3600000),
@@ -417,7 +426,7 @@ export const getMyEvents = catchAsync(async (req, res) => {
 });
 
 /**
- * Broadcast an announcement to all registered attendees
+ * Broadcast an announcement to all eligible registered attendees (EN-007)
  */
 export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
   const event = req.event;
@@ -427,35 +436,92 @@ export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
     return next(new AppError('Announcement title and message are required.', 400));
   }
 
-  const registrations = await Registration.find({ eventId: event._id, status: 'REGISTERED' });
+  // Include eligible REGISTERED and ATTENDED participants, exclude CANCELLED
+  const registrations = await Registration.find({
+    eventId: event._id,
+    status: { $in: ['REGISTERED', 'ATTENDED'] }
+  }).select('studentId');
 
-  const notifications = registrations.map((r) => ({
-    recipientId: r.studentId,
+  // De-duplicate recipient student IDs
+  const recipientIds = [...new Set(registrations.map((r) => r.studentId.toString()))];
+
+  if (recipientIds.length === 0) {
+    return res.status(200).json({
+      success: true,
+      recipientCount: 0,
+      message: 'No eligible participants (REGISTERED or ATTENDED) currently enrolled for this event.'
+    });
+  }
+
+  const notifications = recipientIds.map((studentId) => ({
+    recipientId: studentId,
     title: `Announcement: ${event.title} - ${title}`,
     message,
     type: 'ANNOUNCEMENT',
     redirectUrl: `/events/${event.slug || event._id}`
   }));
 
-  if (notifications.length > 0) {
-    await Notification.insertMany(notifications);
+  await Notification.insertMany(notifications);
+
+  // Persist announcement history on the Event document
+  if (!Array.isArray(event.announcements)) {
+    event.announcements = [];
   }
+  event.announcements.push({
+    title,
+    message,
+    sentBy: req.user._id,
+    sentAt: new Date(),
+    recipientCount: recipientIds.length
+  });
+  await event.save({ validateModifiedOnly: true });
 
   res.status(200).json({
     success: true,
-    message: `Announcement broadcasted to ${registrations.length} registered students.`
+    recipientCount: recipientIds.length,
+    message: `Announcement broadcasted to ${recipientIds.length} eligible participants.`
   });
 });
 
 /**
- * Event-specific attendance turnout analytics for the organizer
+ * Get previously sent announcements for an event (EN-007)
+ */
+export const getEventAnnouncements = catchAsync(async (req, res) => {
+  const event = req.event;
+  res.status(200).json({
+    success: true,
+    data: {
+      announcements: event.announcements || []
+    }
+  });
+});
+
+/**
+ * Event-specific attendance turnout and feedback analytics (EN-009)
  */
 export const getEventAnalytics = catchAsync(async (req, res) => {
   const event = req.event;
 
-  const [totalRegistered, totalAttended, departmentBreakdown] = await Promise.all([
+  const [
+    totalRegistered,
+    totalAttended,
+    totalCancelled,
+    feedbackStats,
+    departmentBreakdown
+  ] = await Promise.all([
     Registration.countDocuments({ eventId: event._id, status: { $in: ['REGISTERED', 'ATTENDED'] } }),
     Registration.countDocuments({ eventId: event._id, status: 'ATTENDED' }),
+    Registration.countDocuments({ eventId: event._id, status: 'CANCELLED' }),
+    Feedback.aggregate([
+      { $match: { eventId: event._id } },
+      {
+        $group: {
+          _id: null,
+          avgRating: { $avg: '$rating' },
+          totalReviews: { $sum: 1 }
+        }
+      }
+    ]),
     Registration.aggregate([
       { $match: { eventId: event._id, status: { $in: ['REGISTERED', 'ATTENDED'] } } },
       {
@@ -480,7 +546,11 @@ export const getEventAnalytics = catchAsync(async (req, res) => {
     ])
   ]);
 
-  const turnoutPercentage = totalRegistered > 0 ? ((totalAttended / totalRegistered) * 100).toFixed(1) : 0;
+  const turnoutPercentage = totalRegistered > 0 ? Number(((totalAttended / totalRegistered) * 100).toFixed(1)) : 0;
+  const remainingSeats = Math.max(0, (event.maxCapacity || 0) - totalRegistered);
+  const absentCount = event.status === EVENT_STATUS.COMPLETED ? Math.max(0, totalRegistered - totalAttended) : 0;
+  const avgRating = feedbackStats[0] ? Number(feedbackStats[0].avgRating.toFixed(1)) : 0;
+  const totalFeedback = feedbackStats[0] ? feedbackStats[0].totalReviews : 0;
 
   res.status(200).json({
     success: true,
@@ -490,7 +560,13 @@ export const getEventAnalytics = catchAsync(async (req, res) => {
       maxCapacity: event.maxCapacity,
       registeredCount: totalRegistered,
       attendedCount: totalAttended,
-      turnoutPercentage: Number(turnoutPercentage),
+      cancelledCount: totalCancelled,
+      remainingSeats,
+      absentCount,
+      turnoutPercentage,
+      attendanceRate: turnoutPercentage,
+      averageRating: avgRating,
+      totalFeedback,
       departmentBreakdown
     }
   });

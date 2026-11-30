@@ -1,15 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {
-  Building,
-  PlusCircle,
-  Users,
-  CheckCircle,
-  XCircle,
-  Edit2,
-  Layers,
-  Wrench,
-  Search
-} from 'lucide-react';
+import { Building, PlusCircle, Users, Edit2, Layers, Search, Calendar } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';
@@ -20,7 +10,7 @@ export const VenueManagementPage = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
-  // Modal State
+  // Create/Edit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingVenue, setEditingVenue] = useState(null);
   const [formData, setFormData] = useState({
@@ -33,6 +23,11 @@ export const VenueManagementPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
+
+  // Schedule Bookings Modal
+  const [scheduleVenue, setScheduleVenue] = useState(null);
+  const [bookings, setBookings] = useState([]);
+  const [loadingBookings, setLoadingBookings] = useState(false);
 
   const fetchVenues = async () => {
     setLoading(true);
@@ -54,9 +49,9 @@ export const VenueManagementPage = () => {
     setEditingVenue(null);
     setFormData({
       name: '',
-      block: 'Auditorium Complex',
+      block: '',
       capacity: 150,
-      amenities: 'Projector, Sound System, AC, Stage Lighting',
+      amenities: '',
       isAvailable: true
     });
     setErrorMsg(null);
@@ -74,6 +69,20 @@ export const VenueManagementPage = () => {
     });
     setErrorMsg(null);
     setIsModalOpen(true);
+  };
+
+  const handleOpenScheduleModal = async (venue) => {
+    setScheduleVenue(venue);
+    setLoadingBookings(true);
+    setBookings([]);
+    try {
+      const { data } = await api.get(`/venues/${venue._id}/bookings`);
+      setBookings(data.data?.bookings || []);
+    } catch {
+      setBookings([]);
+    } finally {
+      setLoadingBookings(false);
+    }
   };
 
   const handleCloseModal = () => {
@@ -116,22 +125,22 @@ export const VenueManagementPage = () => {
     }
   };
 
-  const filteredVenues = venues.filter((v) =>
-    v.name.toLowerCase().includes(search.toLowerCase()) ||
-    v.block.toLowerCase().includes(search.toLowerCase())
+  const filteredVenues = venues.filter(
+    (v) =>
+      v.name.toLowerCase().includes(search.toLowerCase()) ||
+      v.block.toLowerCase().includes(search.toLowerCase())
   );
 
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-6">
-      {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
         <div>
           <h1 className="text-2xl font-bold text-academic-navy flex items-center gap-2">
             <Building className="w-6 h-6 text-academic-blue" />
-            Campus Venues & Facilities Console
+            Campus Venues &amp; Facilities Console
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Configure campus auditoriums, seminar halls, and grounds. Optimistic Concurrency Control (OCC) protects against double-bookings.
+            Configure campus auditoriums, seminar halls, and view live booking schedules.
           </p>
         </div>
         <Button variant="secondary" icon={PlusCircle} onClick={handleOpenCreateModal}>
@@ -148,7 +157,6 @@ export const VenueManagementPage = () => {
         </div>
       )}
 
-      {/* Search Input */}
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
         <div className="relative w-full max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -165,7 +173,6 @@ export const VenueManagementPage = () => {
         </div>
       </div>
 
-      {/* Venues Grid */}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {[1, 2, 3].map((i) => (
@@ -206,7 +213,7 @@ export const VenueManagementPage = () => {
                     <span className="flex items-center gap-1.5 text-slate-500">
                       <Layers className="w-4 h-4" /> OCC Booking Version:
                     </span>
-                    <strong className="font-mono text-slate-800">v{v.bookingVersion || 1}</strong>
+                    <strong className="font-mono text-slate-800">v{v.bookingVersion || 0}</strong>
                   </div>
 
                   {v.amenities && v.amenities.length > 0 && (
@@ -227,13 +234,11 @@ export const VenueManagementPage = () => {
                 </div>
               </div>
 
-              <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-end">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  icon={Edit2}
-                  onClick={() => handleOpenEditModal(v)}
-                >
+              <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-2">
+                <Button size="sm" variant="ghost" icon={Calendar} onClick={() => handleOpenScheduleModal(v)}>
+                  Bookings
+                </Button>
+                <Button size="sm" variant="outline" icon={Edit2} onClick={() => handleOpenEditModal(v)}>
                   Edit Facility
                 </Button>
               </div>
@@ -262,7 +267,7 @@ export const VenueManagementPage = () => {
               required
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              placeholder="e.g. Sir C.V. Raman Auditorium"
+              placeholder="e.g. Auditorium Block A"
               className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-academic-blue focus:outline-none"
             />
           </div>
@@ -275,12 +280,12 @@ export const VenueManagementPage = () => {
                 required
                 value={formData.block}
                 onChange={(e) => setFormData({ ...formData, block: e.target.value })}
-                placeholder="e.g. Academic Block A"
+                placeholder="e.g. Block A"
                 className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-academic-blue focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Capacity (Max Attendees) *</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Capacity (Min 10) *</label>
               <input
                 type="number"
                 required
@@ -301,7 +306,7 @@ export const VenueManagementPage = () => {
               type="text"
               value={formData.amenities}
               onChange={(e) => setFormData({ ...formData, amenities: e.target.value })}
-              placeholder="Projector, PA System, AC, Stage, High-Speed Wi-Fi"
+              placeholder="Projector, PA System, AC, WiFi"
               className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-academic-blue focus:outline-none"
             />
           </div>
@@ -315,12 +320,9 @@ export const VenueManagementPage = () => {
                 className="w-4 h-4 text-academic-blue rounded border-slate-300 focus:ring-academic-blue"
               />
               <span className="text-xs font-semibold text-slate-700">
-                Venue is Operational & Available for Booking
+                Venue is Operational &amp; Available for Booking
               </span>
             </label>
-            <p className="text-[11px] text-slate-400 ml-6">
-              Uncheck if this venue is under maintenance, renovation, or decommissioned.
-            </p>
           </div>
 
           <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
@@ -332,6 +334,38 @@ export const VenueManagementPage = () => {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Venue Booking Schedule Modal */}
+      <Modal
+        isOpen={!!scheduleVenue}
+        onClose={() => setScheduleVenue(null)}
+        title={`Booking Schedule: ${scheduleVenue?.name}`}
+      >
+        {loadingBookings ? (
+          <div className="py-8 text-center text-xs text-slate-500">Loading bookings...</div>
+        ) : bookings.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-500">
+            No upcoming or pending event reservations scheduled for this venue.
+          </div>
+        ) : (
+          <div className="space-y-3 text-xs max-h-96 overflow-y-auto">
+            {bookings.map((b) => (
+              <div key={b._id} className="p-3 rounded-lg border border-slate-200 bg-slate-50 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-slate-900">{b.title}</strong>
+                  <Badge variant={b.status === 'APPROVED' ? 'success' : 'warning'}>{b.status}</Badge>
+                </div>
+                <div className="text-slate-600">
+                  {new Date(b.startDate).toLocaleString()} &ndash; {new Date(b.endDate).toLocaleTimeString()}
+                </div>
+                <div className="text-slate-500">
+                  Organizer: {b.organizerRef?.fullName} • Capacity: {b.registeredCount}/{b.maxCapacity}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </Modal>
     </div>
   );

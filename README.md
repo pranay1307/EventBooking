@@ -1,6 +1,6 @@
-# EventNext — Campus Event Management Platform
+﻿# EventNest — Campus Event Management Platform
 
-> A production-ready, security-hardened MERN stack application for institutional event scheduling, proposal governance, transactional ticketing, and live gate attendance verification.
+> A full-stack, database-driven MERN application for institutional event scheduling, proposal governance, transactional ticketing, six-digit OTP verification, and cryptographic gate attendance.
 
 ![Node.js](https://img.shields.io/badge/Node.js-v20%2B-339933?logo=node.js&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-v4.19-000000?logo=express&logoColor=white)
@@ -11,272 +11,101 @@
 
 ---
 
-## 1. Project Overview & Institutional Context
+## 1. Project Overview
 
-**EventNext** is engineered to eliminate campus event management chaos: overlapping auditorium double-bookings, unverified attendee rosters, ticket scalping/forgery, and fragmented administrative approvals.
+**EventNest** eliminates fragmented campus event coordination—overlapping hall reservations, unverified rosters, ticket reuse, and manual spreadsheet tracking—through one database-backed web portal.
 
-Built for **KIET Group of Institutions** (treated as configurable demonstration data), the platform connects three institutional tiers:
-1. **Students:** Discover campus hackathons, technical symposia, and cultural fests; claim verified digital passes with instant cryptographic QR tickets; track registered activities.
-2. **Event Organizers (Clubs / Societies / Faculty):** Draft structured event proposals; verify venue availability before submission; track real-time attendee registrations; conduct live in-browser camera QR check-ins; export official attendance records as CSV.
-3. **College Administration (DSW / Dean / Academic Directors):** Centrally manage campus venues; review pending proposals with automated interval collision warnings; atomically approve venues with Optimistic Concurrency Control (OCC); manage campus member privileges; monitor institutional participation analytics.
+Institutional identity, allowed email domains, departments, academic years, sections, event categories, ticket prefixes, and contact details are served dynamically from MongoDB (`CampusConfig`) and editable by authorized administrators (`PUT /api/v1/admin/config`).
 
----
-
-## 2. Key Architecture & Engineering Decisions
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                       EVENTNEXT SYSTEM ARCHITECTURE                         │
-│                                                                             │
-│  [ React 18 + Vite Frontend (SPA) ] ── (Port 5173 / Vercel Edge)            │
-│            │                                                                │
-│            │  /api/v1/* (Reverse Proxy / Same-Origin)                       │
-│            ▼                                                                │
-│  [ Express 4.19 REST API Server ] ──── (Port 5000 / Render Backend)         │
-│            │                                                                │
-│    ├── Cookie Parser + JWT Refresh Token Rotation (7-day Session Model)     │
-│    ├── Anti-CSRF Header Guard (X-Client-App: EventNext)                     │
-│    ├── Real-Time Privilege & Suspension Verification (verifyToken)          │
-│    ├── Venue Booking OCC Guard (Venue.bookingVersion)                       │
-│    └── Cryptographic HMAC-SHA256 QR Verification Engine                     │
-│            │                                                                │
-│            ▼                                                                │
-│  [ MongoDB Atlas Replica Set ] ─────── (Multi-Document ACID Transactions)   │
-│    ├── Users (Role: Student, Organizer, Admin)                              │
-│    ├── Sessions (Hashed Refresh Tokens, Family Revocation)                  │
-│    ├── Venues (bookingVersion, Availability, Amenities)                     │
-│    ├── Events (Lifecycle State Machine, Registered Count)                   │
-│    ├── Registrations (Unique Compound Index {eventId, studentId})           │
-│    ├── ApprovalLogs (Immutable Supervisory Trail)                           │
-│    └── Notifications (Real-Time In-App Alert Queue)                         │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-### Core Technical Highlights
-1. **Dual-Token Authentication with Family Reuse Revocation:**
-   - Short-lived Access Tokens (15m) delivered in memory / JSON headers.
-   - Long-lived Refresh Tokens (7d) stored exclusively in `HttpOnly`, `SameSite: Lax`, `Secure` cookies.
-   - Refresh token rotation: Every rotation invalidates the old token and records `consumedAt`. Replaying an already-consumed token triggers immediate family revocation (all sessions for that user are revoked), preventing session hijacking.
-2. **Privilege Escalation Defense:**
-   - Public registration strictly enforces the `Student` role regardless of client payloads.
-   - Organizer privileges can only be granted by an authenticated Administrator (`PATCH /api/v1/admin/users/:id/role`) and require verified `@kiet.edu` email ownership.
-   - Admin seeding is restricted to secure CLI scripts (`npm run seed:admin`).
-3. **Multi-Document ACID Transactions (`session.withTransaction`):**
-   - Student event reservations atomically check capacity limits, verify the registration deadline, increment `event.registeredCount`, and create the registration record.
-   - Re-registration reactivates previously cancelled registrations without violating compound unique indexes.
-4. **Optimistic Concurrency Control (OCC) for Venue Scheduling:**
-   - Solves the classic auditorium double-booking race condition. When administrators review pending proposals, approval verifies temporal interval non-overlap ($S_{\text{new}} < E_{\text{exist}} \land E_{\text{new}} > S_{\text{exist}}$) and atomically increments `Venue.bookingVersion`. Conflicting simultaneous approvals fail gracefully with HTTP 409.
-5. **In-Browser Camera Gate Scanner & 5-Point Security Check:**
-   - Real-time video barcode/QR scanner (`html5-qrcode`).
-   - Validates event state, event identity match, 60-minute gate opening window, HMAC-SHA256 signature authenticity, and atomic single-use check-in.
-   - Replays return `409 DUPLICATE` with attendee timestamp; tampered tokens return `400 INVALID`.
-6. **Academic UI/UX Design System:**
-   - Strictly conforms to academic aesthetics: Navy `#142B4A`, Academic Blue `#2563EB`, Slate `#F5F7FA`, Neutral text `#1F2937`, and Crisp Borders `#E2E8F0`.
-   - Free of flashy AI gradients, glowing elements, floating blobs, or excessive animations.
+### Three-Tier Role Architecture
+1. **Student:** Registers with strict 3-tier validation (all academic fields mandatory), verifies ownership via a **6-digit email OTP**, discovers approved campus events, claims ACID-protected digital passes, views scannable HMAC-signed QR passes, cancels/re-registers with fresh credentials, manages notifications, and submits verified attendee feedback.
+2. **Event Organizer (Club Lead / Faculty):** Promoted explicitly by an Admin. Creates `DRAFT` proposals, edits drafts, checks live venue interval availability, submits proposals (`PENDING_APPROVAL`), revises and resubmits `REJECTED` proposals, broadcasts announcements, manages attendee rosters with DB-filtered search and formula-safe CSV exports, and checks attendees in via live browser QR scanner or atomic roll-number fallback.
+3. **College Admin (Dean / Administration):** Manages campus venues & booking schedules, approves or rejects proposals using Optimistic Concurrency Control (`Venue.bookingVersion`), promotes/demotes user roles, suspends accounts with instant session revocation, configures institutional settings, views live participation analytics, and inspects immutable audit logs.
 
 ---
 
-## 3. Directory Layout
+## 2. Architecture & Security Highlights
 
-```
-EventNest/
-├── client/                     # React 18 + Vite Frontend
-│   ├── public/                 # Static brand assets & favicon
-│   ├── src/
-│   │   ├── components/         # Common UI, Navigation, Modals, Badges
-│   │   ├── context/            # AuthContext (dual-token lifecycle)
-│   │   ├── pages/
-│   │   │   ├── public/         # Directory, Detail, Login, Register, About, Contact
-│   │   │   ├── student/        # Passes, Tickets, Registration history, Profile
-│   │   │   ├── organizer/      # Proposal creation, Event management, Roster, Gate Scanner
-│   │   │   └── admin/          # Governance desk, User roles, Venues, Analytics, Audit logs
-│   │   ├── services/           # Axios client with auto-refresh interceptors & CSRF headers
-│   │   ├── App.jsx             # React Router v6 tree with ProtectedRoute role guards
-│   │   └── main.jsx
-│   ├── tailwind.config.js      # Academic institutional color tokens
-│   └── vite.config.js          # Same-origin development API proxy
-│
-├── server/                     # Node.js + Express Backend
-│   ├── src/
-│   │   ├── config/             # Environment, Database, Constants (Roles, Statuses)
-│   │   ├── controllers/        # REST controllers (Auth, Event, Admin, Venue, Registration)
-│   │   ├── middlewares/        # JWT Auth, CSRF, Ownership (IDOR), Rate Limiters, Errors
-│   │   ├── models/             # Mongoose Schemas (User, Session, Venue, Event, Registration)
-│   │   ├── routes/             # Versioned API routes (/api/v1/*)
-│   │   ├── services/           # Token rotation, Sessions, Email dispatchers
-│   │   ├── utils/              # Admin Seeder, Comprehensive Demo Seeder, AppError
-│   │   ├── app.js              # Express app configuration & middleware pipeline
-│   │   └── server.js           # Server bootstrap & process lifecycle
-│   ├── tests/                  # Automated integration tests (node:test native runner)
-│   │   ├── auth_security.test.js
-│   │   ├── venue_concurrency.test.js
-│   │   ├── event_lifecycle.test.js
-│   │   ├── registration_transactions.test.js
-│   │   └── qr_scanner_gate.test.js
-│   └── package.json
-│
-├── PRD.md                      # Product Requirements Document v1.1.0
-├── ARCHITECTURE.md             # System & Security Architecture v1.1.0
-├── DATABASE.md                 # Schemas, Relationships, Indexes & Concurrency v1.1.0
-├── API_DOCUMENTATION.md        # Comprehensive REST API Specification v1.1.0
-├── DEVELOPMENT_ROADMAP.md      # Milestones, Sprints & Risk Matrix v1.1.0
-├── IMPLEMENTATION.md           # Master Implementation Checklist & Status
-├── LEARNING_GUIDE.md           # Technical Mentor Interview Guide (MCA / SDE-1)
-└── TEST_REPORT.md              # Automated QA Verification & Execution Report
-```
+- **3-Tier Student Registration Validation:** Frontend field validation (no pre-selected dropdown defaults), Express controller sanitization/policy checks, and Mongoose schema enforcement with a partial unique index on `universityRollNo`.
+- **Six-Digit Email OTP Engine:** Cryptographically random 6-digit OTPs (`crypto.randomInt`) protected with HMAC-SHA256 digests (`OTP_SECRET` + user + challenge ID), 5-minute TTL, max 5 wrong attempts, 60-second resend cooldown, constant-time `crypto.timingSafeEqual` verification, and atomic single-use consumption.
+- **Real Nodemailer SMTP Delivery:** Sends real emails whenever `EMAIL_MODE=smtp` (including during `NODE_ENV=development`) over STARTTLS (port 587) without silent fallback. Includes `npm --prefix server run verify:smtp`.
+- **Concurrency-Safe Session Model (`Session` + JWT):** Short-lived Access Tokens (`15m`) bound to a revocable `Session` ID (`sid`) paired with `HttpOnly`, `SameSite=Lax` Refresh Tokens (`REFRESH_TOKEN_EXPIRES_IN`). Atomic `findOneAndUpdate` rotation includes a 5-second concurrent-request grace window and revokes the entire session family upon replay theft.
+- **ACID Multi-Document Transactions & Venue OCC:** Event seat reservations/cancellations run inside `session.withTransaction()` with atomic seat decrements/increments; proposal approvals enforce mathematical interval non-overlap ($S_1 < E_2 \land E_1 > S_2$) and atomic `Venue.bookingVersion` checks.
+- **Cryptographic Gate Verification:** QR hashes bind `(regId, eventId, studentRoll, ticketVersion)` via HMAC-SHA256 (`QR_SIGNING_SECRET`). Re-registering after cancellation increments `ticketVersion` so old cancelled QR passes can never be reused.
 
 ---
 
-## 4. Getting Started & Installation
+## 3. Environment Configuration (`server/.env`)
 
-### Prerequisites
-- **Node.js:** v20.15.0 or higher (v22 recommended)
-- **npm:** v10 or higher
-- **MongoDB Atlas:** Replica set cluster URI (ACID multi-document transactions require a replica set)
+Copy `server/.env.example` to `server/.env` and configure your credentials:
 
-### Step 1: Clone Repository & Install Dependencies
-```bash
-# Clone the repository
-git clone https://github.com/your-username/eventnext.git
-cd eventnext
-
-# Install workspace dependencies
-npm install
-```
-
-### Step 2: Configure Environment Variables
-Copy the sample environment file in `server/`:
-```bash
-cp server/.env.example server/.env
-```
-Ensure your `server/.env` contains valid credentials:
 ```env
 PORT=5000
 NODE_ENV=development
-MONGO_URI=mongodb+srv://<user>:<password>@cluster0.xxxxx.mongodb.net/eventnext?retryWrites=true&w=majority
-JWT_ACCESS_SECRET=your_super_secret_jwt_access_key_min_32_chars
+CLIENT_URL=http://localhost:5173
+CORS_ALLOWED_ORIGINS=http://localhost:5173
+
+MONGO_URI=mongodb+srv://<username>:<password>@cluster0.mongodb.net/EventNest?retryWrites=true&w=majority
+
+JWT_ACCESS_SECRET=your_min_64_char_access_secret
 JWT_ACCESS_EXPIRES_IN=15m
-JWT_REFRESH_SECRET=your_super_secret_jwt_refresh_key_min_32_chars
 REFRESH_TOKEN_EXPIRES_IN=7d
-QR_SIGNING_SECRET=your_cryptographic_hmac_secret_for_qr_verification
-CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
+QR_SIGNING_SECRET=your_qr_hmac_secret
+OTP_SECRET=your_otp_hmac_secret
+
+ALLOWED_EMAIL_DOMAINS=kiet.edu,gmail.com
+CAMPUS_NAME=KIET Group of Institutions
+TICKET_PREFIX=EVN
+
+EMAIL_MODE=smtp
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=your_gmail@gmail.com
+SMTP_PASS=your_16_char_gmail_app_password
+EMAIL_FROM=EventNest <your_gmail@gmail.com>
+
+ADMIN_NAME=Super Admin
+ADMIN_EMAIL=admin.dsw@kiet.edu
+ADMIN_PASSWORD=YourStrongAdminPassword123!
+ADMIN_DEPARTMENT=Administration
 ```
 
-### Step 3: Seed Database with Realistic Demonstration Data
-Run the built-in demonstration seeder to populate campus venues, student accounts, active proposals, and verified passes:
-```bash
-# Bootstrap Initial Admin
-npm --prefix server run seed:admin
-
-# Populate Full Campus Demo Data
-npm --prefix server run seed:demo
-```
-
-### Pre-Configured Demo Accounts
-| Role | Email Address | Password | Privileges |
-| :--- | :--- | :--- | :--- |
-| **Admin** | `admin.dsw@kiet.edu` | `DemoPass123!` | Proposal approval/rejection, user role governance, venue configuration, audit log inspection |
-| **Organizer** | `aayush.organizer@kiet.edu` | `DemoPass123!` | Event proposal creation, draft submission, attendee roster, live camera gate scanner |
-| **Student** | `pranav.student@kiet.edu` | `DemoPass123!` | Event discovery, registration, digital pass display, QR presentation, feedback ratings |
-
-### Step 4: Run Development Servers
-Open two terminal windows:
-
-```bash
-# Terminal 1: Start Express API Backend (Port 5000)
-npm --prefix server run dev
-
-# Terminal 2: Start Vite React Frontend (Port 5173)
-npm --prefix client run dev
-```
-
-Visit `http://localhost:5173` in your browser.
+### Gmail SMTP Setup
+1. Enable **2-Step Verification** on the sender Google Account.
+2. Generate a 16-character **App Password** under Google Account Security $\rightarrow$ App Passwords.
+3. Set `EMAIL_MODE=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=<your gmail>`, and `SMTP_PASS=<your 16-char app password>`.
+4. Verify SMTP connectivity before starting:
+   ```bash
+   npm --prefix server run verify:smtp
+   ```
 
 ---
 
-## 5. Automated Testing Suite
+## 4. Common Commands
 
-EventNext uses Node.js's native test runner (`node:test` + `node:assert/strict`) with zero external test overhead and full ES module support.
-
-To execute all integration tests:
-```bash
-npm --prefix server test
-```
-
-### Test Coverage Highlights
-- **Auth & Security:** Public registration role enforcement, institutional email domain validation, salted bcrypt irreversibility, and deterministic SHA-256 session token hashing.
-- **Venue Concurrency:** Mathematical interval collision checks ($S_1 < E_2 \land E_1 > S_2$) across inner, start, and end overlaps; OCC version mismatch race detection.
-- **Event Lifecycle:** State machine transitions, mandatory remarks on rejection, and IDOR ownership authorization.
-- **Transactional Registration:** Max capacity limits, future deadline enforcement, and cancelled ticket reactivation without compound index violations.
-- **Gate Attendance & QR Scanner:** Cryptographic HMAC signature validation, tampered QR payload rejection, and duplicate entry blocking (`409 DUPLICATE`).
+| Action | Command | Notes |
+| :--- | :--- | :--- |
+| **Install dependencies** | `npm install` | Installs monorepo root, `server`, and `client` workspaces |
+| **Verify Gmail SMTP** | `npm --prefix server run verify:smtp` | Tests TCP + STARTTLS + authentication cleanly |
+| **Create Admin account** | `npm --prefix server run seed:admin` | Idempotent bootstrap using `ADMIN_*` env variables |
+| **Seed demo campus data** | `npm --prefix server run seed:demo` | Populates demo venues, users, events, passes, notifications |
+| **Start Backend API** | `npm --prefix server run dev` | Starts Express server on port `5000` |
+| **Start Frontend SPA** | `npm --prefix client run dev` | Starts Vite dev server on port `5173` with `/api` proxy |
+| **Run All Automated Tests** | `npm --prefix server test` | Runs unit tests + live Express integration tests on isolated `EventNest_integration_test` DB |
+| **Build Frontend** | `npm --prefix client run build` | Builds optimized Vite production bundle in `client/dist/` |
 
 ---
 
-## 6. Core REST API Endpoints
+## 5. Deployment Configuration
 
-### Authentication & Sessions (`/api/v1/auth`)
-- `POST /register` — Student registration (forces `Student` role)
-- `POST /login` — Authenticate, issue 15m access token & set 7d HttpOnly refresh cookie
-- `POST /refresh-token` — Rotate refresh token with session family tracking
-- `POST /logout` — Revoke active session and clear cookie
-- `POST /verify-email` — Verify institutional email ownership token
-- `POST /forgot-password` — Issue password reset token
-- `POST /reset-password` — Complete password recovery
-
-### Campus Venues (`/api/v1/venues`)
-- `GET /` — List operational campus facilities
-- `GET /:id` — Get venue capacity & amenities
-- `GET /:id/availability` — Check slot availability for a date
-- `POST /` — Register new venue *(Admin only)*
-- `PUT /:id` — Update venue capacity & maintenance status *(Admin only)*
-
-### Event Proposals & Directory (`/api/v1/events`)
-- `GET /` — Filter approved public events (search, category, date)
-- `GET /:id` — Detailed event view & remaining seat count
-- `POST /` — Create draft proposal *(Organizer only)*
-- `PATCH /:id/submit` — Submit draft for administration review *(Organizer only)*
-- `PUT /:id/resubmit` — Resubmit rejected proposal *(Organizer only)*
-- `POST /:id/announcements` — Broadcast update to attendees *(Organizer only)*
-
-### Administrative Governance (`/api/v1/admin`)
-- `GET /proposals` — Approval queue with automated collision warnings
-- `PATCH /proposals/:id/review` — Concurrency-safe approval or rejection with mandatory remarks
-- `GET /users` — Directory of registered campus members
-- `PATCH /users/:id/role` — Promote verified Student to Organizer
-- `PATCH /users/:id/status` — Suspend or reactivate account (triggers immediate session revocation)
-- `GET /analytics/overview` — Institutional KPIs & department turnout metrics
-- `GET /audit-logs` — Immutable supervisory audit trail
-
-### Registration & Gate Attendance (`/api/v1/registrations`)
-- `POST /events/:eventId/register` — Transactional seat reservation
-- `PATCH /events/:eventId/cancel` — Cancel registration and restore capacity
-- `GET /my-passes` — Retrieve digital passes with HMAC-SHA256 QR payloads
-- `GET /events/:eventId/roster` — Attendee roster with filters & search *(Organizer only)*
-- `GET /events/:eventId/export-csv` — Download attendee roster as CSV *(Organizer only)*
-- `POST /events/:eventId/scan` — 5-point gate scanner verification *(Organizer only)*
-- `POST /events/:eventId/checkin-manual` — Roll number manual fallback check-in *(Organizer only)*
+- **Frontend (Vercel):** Set Root Directory to `client`, Build Command `npm run build`, Output `dist`. `client/vercel.json` rewrites `/api/:path*` to the Render API domain so cookies remain same-origin (`SameSite=Lax`).
+- **Backend (Render):** Set Root Directory to `server`, Build Command `npm install`, Start Command `node src/server.js`, and configure production environment variables (`NODE_ENV=production`).
+- **Database (MongoDB Atlas):** Requires an Atlas Replica Set cluster so `session.withTransaction()` ACID transactions succeed.
 
 ---
 
-## 7. Production Deployment Guide
+## 6. Known Limitations
 
-### Vercel (Frontend SPA)
-1. Link repository to Vercel with Root Directory set to `client`.
-2. Framework Preset: `Vite`.
-3. Build Command: `npm run build`, Output Directory: `dist`.
-4. `client/vercel.json` automatically configures reverse proxy rewrites to forward `/api/:path*` to the Render backend, guaranteeing strict same-origin cookie delivery and eliminating third-party cookie restrictions.
-
-### Render (Backend API)
-1. Create a Web Service pointing to repository with Root Directory set to `server`.
-2. Build Command: `npm install`.
-3. Start Command: `node src/server.js`.
-4. Add environment variables from `server/.env.example`.
-5. Set `NODE_ENV=production`.
-
----
-
-## 8. License & Institutional Disclaimer
-
-This project is licensed under the MIT License.
-
-**Institutional Disclaimer:** EventNext is developed for demonstration, software engineering interview presentation, and portfolio showcase purposes. All institution names, campus facilities, and club designations represent demonstration data and do not claim official affiliation with KIET Group of Institutions.
+1. **QR Screenshot Sharing:** Cryptographic HMAC signatures prevent ticket forgery and duplicate scans of the same ticket, but cannot inherently prevent two people from sharing a screenshot *before* either checks in. Organizers should visually confirm attendee identity (`fullName` and `universityRollNo` displayed on the scanner confirmation card) against physical college ID cards.
+2. **In-Browser Camera Hardware:** Live QR camera scanning requires browser camera permissions and HTTPS in production (or `localhost` in development); devices without cameras should use the atomic manual roll-number check-in fallback.
+3. **Real Inbox Confirmation:** Automated integration tests exercise the full registration and OTP endpoints via `EMAIL_MODE=test`; real Gmail inbox delivery depends on valid Gmail App Password + `SMTP_HOST=smtp.gmail.com` in `server/.env`.

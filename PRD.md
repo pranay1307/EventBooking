@@ -1,5 +1,5 @@
-# Product Requirements Document (PRD)
-## EventNext — Campus Event Management Platform for KIET Group of Institutions
+﻿# Product Requirements Document (PRD)
+## EventNest — Campus Event Management Platform for KIET Group of Institutions
 
 **Document Version:** 1.1.0  
 **Authors:** Senior Software Architect & Security Engineer  
@@ -13,15 +13,15 @@
 ### 1.1 Executive Summary
 KIET Group of Institutions hosts hundreds of academic, technical, cultural, and sports events annually across its departments and student clubs (such as Innogeeks, E-Cell, DSC/GDG, and SAE). Currently, event discovery, room reservation, administrative approvals, registrations, attendance logging, and feedback collection are fragmented across WhatsApp groups, noticeboards, Google Forms, and manual paper rosters.
 
-**EventNext** is a production-quality, role-governed web application designed to centralize the event lifecycle. Engineered as a high-impact SDE-1 portfolio project, it delivers clean separation of concerns, robust security boundaries, atomic registration transactions, and QR-based attendance verification without relying on inaccessible enterprise or proprietary campus infrastructure.
+**EventNest** is a production-quality, role-governed web application designed to centralize the event lifecycle. Engineered as a high-impact SDE-1 portfolio project, it delivers clean separation of concerns, robust security boundaries, atomic registration transactions, and QR-based attendance verification without relying on inaccessible enterprise or proprietary campus infrastructure.
 
 ### 1.2 Institutional Context & Decoupling Strategy
-- **Unverified Institutional Infrastructure:** EventNext does not assume direct access to internal college IT systems, internal LDAP directories, active college databases, or restricted campus SMTP relays.
+- **Unverified Institutional Infrastructure:** EventNest does not assume direct access to internal college IT systems, internal LDAP directories, active college databases, or restricted campus SMTP relays.
 - **Configurable Domain Validation:** User registration validates email domain format (configurable via `ALLOWED_EMAIL_DOMAINS`, defaulting to `@kiet.edu`), but email ownership is verified via independent cryptographic verification tokens sent over standard SMTP (or simulated in development).
 - **Extensible Campus Seed Data:** Venues, departments, and club names reflect publicly known campus facilities (e.g., Auditorium Block A, KSAC Hall), but are treated as modular seed data that College Admins can update dynamically.
 
 ### 1.3 Core Problems Solved
-1. **Unregulated Privilege Distribution:** In past manual setups, anyone could claim organizer rights. EventNext strictly limits public signup to the `Student` role and requires Admin authorization for `Organizer` elevation.
+1. **Unregulated Privilege Distribution:** In past manual setups, anyone could claim organizer rights. EventNest strictly limits public signup to the `Student` role and requires Admin authorization for `Organizer` elevation.
 2. **Venue Conflicts & Double-Booking:** Overlapping auditorium requests are caught automatically using interval overlap detection before approval.
 3. **Registration Overbooking & Race Conditions:** Eliminates overselling during peak fest launches using ACID MongoDB transactions.
 4. **Attendance Impersonation & Gate Bottlenecks:** In-browser camera scanning verifies cryptographically signed QR passes in <1 second with atomic duplicate prevention.
@@ -181,10 +181,10 @@ To maintain engineering excellence without unnecessary enterprise complexity, fe
 ### Module 1: Identity, Auth & Privilege Protection (AUTH)
 - **AUTH-01 (Privilege Escalation Defense):** Public registration strictly sets `role = 'Student'` regardless of any client-supplied input. Organizer roles can only be granted by an authenticated Admin.
 - **AUTH-02 (Admin Bootstrapping):** Initial system Admin must be created using a protected server-side CLI script (`npm run seed:admin`) reading `ADMIN_EMAIL` and `ADMIN_PASSWORD` from environment variables.
-- **AUTH-03 (Email Ownership Verification):** Registration generates a cryptographically random token (`crypto.randomBytes(32)`) expiring in 24 hours. Accounts cannot register for events until verified (`isEmailVerified === true`).
-- **AUTH-04 (Token Rotation & Storage):** Login issues a 15-minute JWT Access Token and a 7-day Refresh Token. Only the SHA-256 hash of the refresh token is stored in MongoDB. Refreshing tokens rotates both tokens and invalidates the previous token.
-- **AUTH-05 (Token Reuse Detection):** If a consumed refresh token is presented, all refresh tokens for that user are immediately purged, forcing re-authentication.
-- **AUTH-06 (Session Revocation):** User logout or password changes invalidate the stored refresh token hash and clear the `refreshToken` cookie immediately.
+- **AUTH-03 (6-Digit Email OTP Verification):** Registration generates a cryptographically random 6-digit numeric OTP (`crypto.randomInt(0, 1000000).toString().padStart(6, '0')`) stored as an HMAC-SHA256 digest bound to `OTP_SECRET` and challenge ID, expiring in 5 minutes with a 5-attempt limit and 60-second resend cooldown. Unverified accounts are blocked from logging in (`403`) or registering for events until verified (`isEmailVerified === true`).
+- **AUTH-04 (Session Model & Token Rotation):** Login issues a 15-minute JWT Access Token bound to a Session ID (`sid`) and a 7-day (`REFRESH_TOKEN_EXPIRES_IN`) Refresh Token stored exclusively in MongoDB `Session` documents as a SHA-256 hash. Refreshing rotates both tokens atomically and handles concurrent requests cleanly within a 5-second grace window.
+- **AUTH-05 (Token Reuse Detection):** If an already-consumed refresh token is replayed after the grace window, the entire session family for that user is immediately revoked, invalidating both refresh and active access tokens.
+- **AUTH-06 (Session Revocation):** User logout, password resets/changes, or account suspensions immediately revoke active `Session` records and clear the `refreshToken` cookie.
 
 ### Module 2: Event Proposal & Resource Ownership (EVM)
 - **EVM-01 (Proposal Lifecycle):** Events adhere to a strict state machine: `DRAFT` $\rightarrow$ `PENDING_APPROVAL` $\rightarrow$ `APPROVED` $\rightarrow$ `ONGOING` $\rightarrow$ `COMPLETED` or `CANCELLED`. A dedicated endpoint `PATCH /api/v1/events/:id/submit` transitions a `DRAFT` event into `PENDING_APPROVAL`.

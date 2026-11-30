@@ -9,6 +9,8 @@ import { EVENT_STATUS, ROLES } from '../config/constants.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 import { revokeAllUserSessions } from '../services/authService.js';
+import { sendAccountSuspensionEmail, sendAccountReactivationEmail } from '../services/emailService.js';
+import { getOrCreateCampusConfig } from '../models/CampusConfig.js';
 
 /**
  * List proposals for admin review with automated conflict detection
@@ -286,10 +288,15 @@ export const updateUserRole = catchAsync(async (req, res, next) => {
  */
 export const toggleUserStatus = catchAsync(async (req, res, next) => {
   const { id } = req.params;
-  const { isActive } = req.body;
+  const { isActive, reason } = req.body;
 
   if (typeof isActive !== 'boolean') {
     return next(new AppError('isActive boolean status is required.', 400));
+  }
+
+  // Mandatory reason when suspending
+  if (!isActive && (!reason || !String(reason).trim())) {
+    return next(new AppError('A reason must be provided when suspending a user account.', 400));
   }
 
   const targetUser = await User.findById(id);
@@ -305,12 +312,50 @@ export const toggleUserStatus = catchAsync(async (req, res, next) => {
     }
   }
 
+  const wasSuspended = !targetUser.isActive;
+
   targetUser.isActive = isActive;
+  if (!isActive) {
+    targetUser.suspensionReason = String(reason).trim();
+    targetUser.suspendedAt = new Date();
+    targetUser.reactivatedAt = null;
+  } else {
+    targetUser.reactivatedAt = new Date();
+    targetUser.suspensionReason = null;
+    targetUser.suspendedAt = null;
+  }
   await targetUser.save();
 
   if (!isActive) {
     // Revoke all active sessions immediately
     await revokeAllUserSessions(targetUser._id);
+
+    // Send suspension notification email
+    try {
+      const campusConfig = await getOrCreateCampusConfig();
+      await sendAccountSuspensionEmail({
+        email: targetUser.email,
+        fullName: targetUser.fullName,
+        reason: String(reason).trim(),
+        campusName: campusConfig.campusName,
+        supportEmail: campusConfig.contactInfo?.supportEmail
+      });
+    } catch (emailErr) {
+      console.error('[AdminController] Suspension email failed (non-fatal):', emailErr.message);
+    }
+  } else if (wasSuspended) {
+    // Was suspended; now reactivated — send reactivation email
+    try {
+      const campusConfig = await getOrCreateCampusConfig();
+      await sendAccountReactivationEmail({
+        email: targetUser.email,
+        fullName: targetUser.fullName,
+        campusName: campusConfig.campusName,
+        supportEmail: campusConfig.contactInfo?.supportEmail
+      });
+    } catch (emailErr) {
+      console.error('[AdminController] Reactivation email failed (non-fatal):', emailErr.message);
+    }
   }
 
   res.status(200).json({
@@ -318,7 +363,8 @@ export const toggleUserStatus = catchAsync(async (req, res, next) => {
     message: `User account has been ${isActive ? 'reactivated' : 'suspended'}.`,
     data: {
       userId: targetUser._id,
-      isActive: targetUser.isActive
+      isActive: targetUser.isActive,
+      suspensionReason: targetUser.suspensionReason || undefined
     }
   });
 });

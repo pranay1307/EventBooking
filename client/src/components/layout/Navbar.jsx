@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Calendar, User, LogOut, Shield, PlusCircle, Ticket, Menu, X, Bell } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useCampusConfig } from '../../context/ConfigContext.jsx';
 
 export const Navbar = () => {
   const { user, isAuthenticated, isOrganizer, isAdmin, logout } = useAuth();
+  const { campusConfig } = useCampusConfig();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const navigate = useNavigate();
 
@@ -18,8 +20,12 @@ export const Navbar = () => {
       {/* Institutional Top Bar */}
       <div className="bg-academic-navy text-slate-300 text-[11px] py-1 px-4 text-center sm:text-left sm:px-8 border-b border-slate-800">
         <div className="max-w-7xl mx-auto flex justify-between items-center">
-          <span>KIET Group of Institutions — Campus Event Management Portal (Demonstration)</span>
-          <span className="hidden md:inline-block text-slate-400">Delhi-NCR, Ghaziabad</span>
+          <span>
+            {campusConfig.campusName} — {campusConfig.campusTagline}
+          </span>
+          {campusConfig.locationLabel && (
+            <span className="hidden md:inline-block text-slate-400">{campusConfig.locationLabel}</span>
+          )}
         </div>
       </div>
 
@@ -31,7 +37,7 @@ export const Navbar = () => {
           </div>
           <div>
             <span className="text-xl font-bold tracking-tight text-academic-navy">
-              Event<span className="text-academic-blue">Next</span>
+              Event<span className="text-academic-blue">Nest</span>
             </span>
           </div>
         </Link>
@@ -59,6 +65,15 @@ export const Navbar = () => {
 
           {isAuthenticated ? (
             <div className="flex items-center space-x-2 pl-3 border-l border-slate-200">
+              {/* Notifications Link */}
+              <Link
+                to="/notifications"
+                className="p-1.5 rounded-md text-slate-700 hover:bg-slate-100 hover:text-academic-navy transition-colors relative"
+                title="Notifications"
+              >
+                <Bell className="w-4 h-4" />
+              </Link>
+
               {/* Student Pass Link */}
               <Link
                 to="/student/tickets"

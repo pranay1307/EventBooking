@@ -17,9 +17,11 @@ import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useCampusConfig } from '../../context/ConfigContext.jsx';
 
 export const UserManagementPage = () => {
   const { user: currentAdmin } = useAuth();
+  const { campusConfig } = useCampusConfig();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -31,6 +33,7 @@ export const UserManagementPage = () => {
   const [targetUser, setTargetUser] = useState(null);
   const [actionType, setActionType] = useState(null); // 'ROLE_CHANGE' or 'STATUS_TOGGLE'
   const [newRole, setNewRole] = useState('Organizer');
+  const [suspensionReason, setSuspensionReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
@@ -74,12 +77,14 @@ export const UserManagementPage = () => {
   const handleOpenStatusModal = (u) => {
     setTargetUser(u);
     setActionType('STATUS_TOGGLE');
+    setSuspensionReason('');
     setErrorMsg(null);
   };
 
   const handleCloseModal = () => {
     setTargetUser(null);
     setActionType(null);
+    setSuspensionReason('');
     setErrorMsg(null);
   };
 
@@ -99,10 +104,18 @@ export const UserManagementPage = () => {
   };
 
   const handleConfirmStatusToggle = async () => {
+    if (targetUser.isActive && !suspensionReason.trim()) {
+      setErrorMsg('A suspension reason is required before suspending an account.');
+      return;
+    }
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      await api.patch(`/admin/users/${targetUser._id}/status`, { isActive: !targetUser.isActive });
+      const payload = { isActive: !targetUser.isActive };
+      if (targetUser.isActive) {
+        payload.reason = suspensionReason.trim();
+      }
+      await api.patch(`/admin/users/${targetUser._id}/status`, payload);
       setSuccessMsg(`User ${targetUser.fullName} has been ${!targetUser.isActive ? 'reactivated' : 'suspended'}.`);
       handleCloseModal();
       fetchUsers(pagination.currentPage);
@@ -171,12 +184,13 @@ export const UserManagementPage = () => {
             className="text-xs py-2 px-3 border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none"
           >
             <option value="ALL">All Departments</option>
-            <option value="Computer Science & Engineering">CSE</option>
-            <option value="Information Technology">IT</option>
-            <option value="Electronics & Communication">ECE</option>
-            <option value="Mechanical Engineering">ME</option>
-            <option value="Master of Computer Applications">MCA</option>
-            <option value="Administration">Administration</option>
+            {[...(campusConfig.departments || []), 'Administration']
+              .filter((v, i, arr) => arr.indexOf(v) === i)
+              .map((dept) => (
+                <option key={dept} value={dept}>
+                  {dept}
+                </option>
+              ))}
           </select>
         </div>
       </div>
@@ -369,12 +383,26 @@ export const UserManagementPage = () => {
           )}
 
           <p className="text-sm text-slate-700">
-            Are you sure you want to {targetUser?.isActive ? 'suspend' : 'reactivate'} the account of <strong>{targetUser?.fullName}</strong>?
+            {targetUser?.isActive
+              ? <>You are about to <strong className="text-red-700">suspend</strong> the account of <strong>{targetUser?.fullName}</strong>. All active sessions will be immediately revoked and the user will be notified by email.</>
+              : <>You are about to <strong className="text-emerald-700">reactivate</strong> the account of <strong>{targetUser?.fullName}</strong>. The user will receive a reactivation confirmation email.</>
+            }
           </p>
 
           {targetUser?.isActive && (
-            <div className="p-3 bg-red-50 border border-red-200 text-red-800 text-xs rounded-lg">
-              <strong>Immediate Session Revocation:</strong> Suspending this account will immediately revoke all active refresh tokens and sessions.
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Administrative Reason for Suspension <span className="text-red-500">*</span>
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={suspensionReason}
+                onChange={(e) => setSuspensionReason(e.target.value)}
+                placeholder="e.g. Violation of campus event code of conduct during the Spring Fest..."
+                className="w-full p-2.5 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-red-300 focus:border-red-400"
+              />
+              <p className="text-xs text-slate-400 mt-1">This reason will be included in the suspension notification email sent to the user.</p>
             </div>
           )}
 

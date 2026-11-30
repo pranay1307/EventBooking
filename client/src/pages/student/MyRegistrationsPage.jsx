@@ -1,14 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ClipboardList, Calendar, MapPin, CheckCircle, XCircle } from 'lucide-react';
+import { ClipboardList, Calendar, MapPin, CheckCircle, XCircle, Star, MessageSquare } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';
+import { Button } from '../../components/common/Button.jsx';
+import { Modal } from '../../components/common/Modal.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 
 export const MyRegistrationsPage = () => {
   const [registrations, setRegistrations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
+
+  // Feedback Modal State (EN-008)
+  const [feedbackModalEvent, setFeedbackModalEvent] = useState(null);
+  const [rating, setRating] = useState(5);
+  const [hoverRating, setHoverRating] = useState(0);
+  const [comment, setComment] = useState('');
+  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [feedbackSuccess, setFeedbackSuccess] = useState('');
+  const [feedbackError, setFeedbackError] = useState('');
+  const [submittedEventIds, setSubmittedEventIds] = useState(new Set());
 
   useEffect(() => {
     const fetchRegistrations = async () => {
@@ -25,6 +38,48 @@ export const MyRegistrationsPage = () => {
 
     fetchRegistrations();
   }, [statusFilter]);
+
+  const handleOpenFeedback = (event) => {
+    setFeedbackModalEvent(event);
+    setRating(5);
+    setHoverRating(0);
+    setComment('');
+    setIsAnonymous(false);
+    setFeedbackSuccess('');
+    setFeedbackError('');
+  };
+
+  const handleCloseFeedback = () => {
+    setFeedbackModalEvent(null);
+    setFeedbackSuccess('');
+    setFeedbackError('');
+  };
+
+  const handleSubmitFeedback = async (e) => {
+    e.preventDefault();
+    if (!feedbackModalEvent) return;
+
+    setSubmittingFeedback(true);
+    setFeedbackError('');
+    setFeedbackSuccess('');
+
+    try {
+      await api.post(`/feedback/events/${feedbackModalEvent._id}`, {
+        rating,
+        comment,
+        isAnonymous
+      });
+      setFeedbackSuccess('Thank you for rating this campus event!');
+      setSubmittedEventIds((prev) => new Set([...prev, feedbackModalEvent._id]));
+      setTimeout(() => {
+        handleCloseFeedback();
+      }, 1500);
+    } catch (err) {
+      setFeedbackError(err.response?.data?.message || 'Failed to submit feedback.');
+    } finally {
+      setSubmittingFeedback(false);
+    }
+  };
 
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-6">
@@ -77,33 +132,49 @@ export const MyRegistrationsPage = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {registrations.map((r) => (
-                  <tr key={r._id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-5 py-3.5 font-mono font-bold text-slate-900">{r.ticketNumber}</td>
-                    <td className="px-5 py-3.5 font-semibold text-slate-900">{r.eventId?.title || 'Unknown Event'}</td>
-                    <td className="px-5 py-3.5">
-                      {new Date(r.eventId?.startDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })}
-                    </td>
-                    <td className="px-5 py-3.5">{r.eventId?.venueRef?.name || 'Campus Venue'}</td>
-                    <td className="px-5 py-3.5">
-                      {r.status === 'ATTENDED' ? (
-                        <Badge variant="success">Attended</Badge>
-                      ) : r.status === 'CANCELLED' ? (
-                        <Badge variant="danger">Cancelled</Badge>
-                      ) : (
-                        <Badge variant="warning">Registered</Badge>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <Link
-                        to="/student/tickets"
-                        className="text-academic-blue font-semibold hover:underline"
-                      >
-                        View Ticket
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                {registrations.map((r) => {
+                  const eventObj = r.eventId;
+                  const isAttended = r.status === 'ATTENDED';
+                  const alreadyReviewed = eventObj && submittedEventIds.has(eventObj._id);
+
+                  return (
+                    <tr key={r._id} className="hover:bg-slate-50 transition-colors">
+                      <td className="px-5 py-3.5 font-mono font-bold text-slate-900">{r.ticketNumber}</td>
+                      <td className="px-5 py-3.5 font-semibold text-slate-900">{eventObj?.title || 'Unknown Event'}</td>
+                      <td className="px-5 py-3.5">
+                        {new Date(eventObj?.startDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })}
+                      </td>
+                      <td className="px-5 py-3.5">{eventObj?.venueRef?.name || 'Campus Venue'}</td>
+                      <td className="px-5 py-3.5">
+                        {isAttended ? (
+                          <Badge variant="success">Attended</Badge>
+                        ) : r.status === 'CANCELLED' ? (
+                          <Badge variant="danger">Cancelled</Badge>
+                        ) : (
+                          <Badge variant="warning">Registered</Badge>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5 text-right space-x-2">
+                        {/* Feedback button for attended events (EN-008) */}
+                        {isAttended && eventObj && (
+                          <button
+                            onClick={() => handleOpenFeedback(eventObj)}
+                            className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 font-semibold text-[11px] transition-colors"
+                          >
+                            <Star className="w-3.5 h-3.5 text-amber-600 fill-amber-500" />
+                            <span>{alreadyReviewed ? 'Reviewed' : 'Give Feedback'}</span>
+                          </button>
+                        )}
+                        <Link
+                          to="/student/tickets"
+                          className="text-academic-blue font-semibold hover:underline inline-block py-1"
+                        >
+                          View Ticket
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -115,6 +186,89 @@ export const MyRegistrationsPage = () => {
           description="You don't have any event records matching this filter."
         />
       )}
+
+      {/* Give Feedback Modal (EN-008) */}
+      <Modal
+        isOpen={!!feedbackModalEvent}
+        onClose={handleCloseFeedback}
+        title={`Give Feedback — ${feedbackModalEvent?.title || 'Event'}`}
+      >
+        <form onSubmit={handleSubmitFeedback} className="space-y-4 text-xs">
+          {feedbackSuccess && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg font-medium">
+              {feedbackSuccess}
+            </div>
+          )}
+
+          {feedbackError && (
+            <div className="p-3 bg-red-50 border border-red-200 text-academic-error rounded-lg">
+              {feedbackError}
+            </div>
+          )}
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-2">Overall Experience Rating *</label>
+            <div className="flex items-center space-x-2">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => setRating(star)}
+                  onMouseEnter={() => setHoverRating(star)}
+                  onMouseLeave={() => setHoverRating(0)}
+                  className="p-1 rounded hover:scale-110 transition-transform"
+                >
+                  <Star
+                    className={`w-7 h-7 ${
+                      star <= (hoverRating || rating)
+                        ? 'text-amber-500 fill-amber-400'
+                        : 'text-slate-300'
+                    }`}
+                  />
+                </button>
+              ))}
+              <span className="font-bold text-slate-700 ml-2 text-sm">{hoverRating || rating} / 5</span>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="feedbackComment" className="block font-semibold text-slate-700 mb-1">
+              Your Review & Suggestions (Optional, max 500 chars)
+            </label>
+            <textarea
+              id="feedbackComment"
+              rows={4}
+              maxLength={500}
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder="What did you like about this event? What could organizers improve?"
+              className="w-full p-2.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-academic-blue"
+            />
+          </div>
+
+          <div className="flex items-center space-x-2 pt-1">
+            <input
+              id="feedbackAnonymous"
+              type="checkbox"
+              checked={isAnonymous}
+              onChange={(e) => setIsAnonymous(e.target.checked)}
+              className="rounded border-slate-300 text-academic-navy focus:ring-academic-blue"
+            />
+            <label htmlFor="feedbackAnonymous" className="text-slate-600 font-medium">
+              Submit review anonymously (your name will not be shown to organizers)
+            </label>
+          </div>
+
+          <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
+            <Button variant="outline" size="sm" onClick={handleCloseFeedback} disabled={submittingFeedback}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" loading={submittingFeedback}>
+              Submit Feedback
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

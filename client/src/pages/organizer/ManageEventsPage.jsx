@@ -1,17 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  Calendar,
-  PlusCircle,
-  AlertCircle,
-  CheckCircle2,
-  Users,
-  QrCode,
-  FileSpreadsheet,
-  Send,
-  Trash2,
-  BarChart2
-} from 'lucide-react';
+import { Calendar, PlusCircle, Users, QrCode, Send, BarChart2, Edit2 } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
@@ -26,6 +15,12 @@ export const ManageEventsPage = () => {
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [announcementData, setAnnouncementData] = useState({ title: '', message: '' });
+  const [feedbackBanner, setFeedbackBanner] = useState('');
+
+  // Analytics modal
+  const [analyticsModalOpen, setAnalyticsModalOpen] = useState(false);
+  const [analyticsData, setAnalyticsData] = useState(null);
+  const [loadingAnalytics, setLoadingAnalytics] = useState(false);
 
   const fetchEvents = async () => {
     setLoading(true);
@@ -48,6 +43,7 @@ export const ManageEventsPage = () => {
     setActionLoading(true);
     try {
       await api.patch(`/events/${eventId}/submit`);
+      setFeedbackBanner('Draft proposal submitted for Admin approval.');
       await fetchEvents();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to submit draft.');
@@ -61,6 +57,7 @@ export const ManageEventsPage = () => {
     setActionLoading(true);
     try {
       await api.delete(`/events/${eventId}`);
+      setFeedbackBanner('Event cancelled and attendees notified.');
       await fetchEvents();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to cancel event.');
@@ -74,8 +71,8 @@ export const ManageEventsPage = () => {
     if (!selectedEvent) return;
     setActionLoading(true);
     try {
-      await api.post(`/events/${selectedEvent._id}/announcements`, announcementData);
-      alert('Announcement broadcasted successfully to all registered students.');
+      const { data } = await api.post(`/events/${selectedEvent._id}/announcements`, announcementData);
+      setFeedbackBanner(data.message || 'Announcement dispatched.');
       setAnnouncementModalOpen(false);
       setAnnouncementData({ title: '', message: '' });
     } catch (err) {
@@ -85,13 +82,28 @@ export const ManageEventsPage = () => {
     }
   };
 
+  const handleViewAnalytics = async (evt) => {
+    setSelectedEvent(evt);
+    setAnalyticsModalOpen(true);
+    setLoadingAnalytics(true);
+    setAnalyticsData(null);
+    try {
+      const { data } = await api.get(`/events/${evt._id}/analytics`);
+      setAnalyticsData(data.data);
+    } catch {
+      setAnalyticsData(null);
+    } finally {
+      setLoadingAnalytics(false);
+    }
+  };
+
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-slate-200">
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">Manage Campus Events</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Track approval statuses, view attendee rosters, scan tickets, and broadcast announcements.
+            Edit drafts, revise rejected proposals, view attendee rosters, scan passes, and review turnout analytics.
           </p>
         </div>
 
@@ -104,6 +116,15 @@ export const ManageEventsPage = () => {
         </Link>
       </div>
 
+      {feedbackBanner && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex justify-between items-center">
+          <span>{feedbackBanner}</span>
+          <button onClick={() => setFeedbackBanner('')} className="font-bold hover:underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <div className="py-16 text-center text-xs text-slate-500">Loading events...</div>
       ) : events.length > 0 ? (
@@ -111,7 +132,7 @@ export const ManageEventsPage = () => {
           {events.map((evt) => {
             const isDraft = evt.status === 'DRAFT';
             const isPending = evt.status === 'PENDING_APPROVAL';
-            const isApproved = evt.status === 'APPROVED' || evt.status === 'ONGOING';
+            const isApproved = ['APPROVED', 'ONGOING', 'COMPLETED'].includes(evt.status);
             const isRejected = evt.status === 'REJECTED';
 
             return (
@@ -141,18 +162,19 @@ export const ManageEventsPage = () => {
                   </div>
                 </div>
 
-                {/* Rejection remarks warning */}
                 {isRejected && evt.rejectionRemarks && (
                   <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-academic-error">
                     <strong>Admin Feedback:</strong> {evt.rejectionRemarks}
                   </div>
                 )}
 
-                {/* Event stats preview */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-100">
                   <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Venue Capacity</span>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Event Capacity</span>
                     <span className="font-semibold text-slate-800">{evt.maxCapacity} Seats</span>
+                    {evt.venueRef?.capacity && (
+                      <span className="text-[10px] text-slate-400 block">Venue Max: {evt.venueRef.capacity}</span>
+                    )}
                   </div>
                   <div>
                     <span className="text-slate-400 block text-[10px] uppercase font-bold">Registered Count</span>
@@ -170,7 +192,6 @@ export const ManageEventsPage = () => {
                   </div>
                 </div>
 
-                {/* Action controls */}
                 <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     {isApproved && (
@@ -180,7 +201,7 @@ export const ManageEventsPage = () => {
                           className="px-3 py-1.5 rounded-lg bg-blue-50 text-academic-blue font-semibold hover:bg-blue-100 border border-blue-200 inline-flex items-center space-x-1"
                         >
                           <Users className="w-3.5 h-3.5" />
-                          <span>Roster & CSV</span>
+                          <span>Roster &amp; CSV</span>
                         </Link>
 
                         <Link
@@ -201,7 +222,25 @@ export const ManageEventsPage = () => {
                           <Send className="w-3.5 h-3.5" />
                           <span>Announce</span>
                         </button>
+
+                        <button
+                          onClick={() => handleViewAnalytics(evt)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 inline-flex items-center space-x-1"
+                        >
+                          <BarChart2 className="w-3.5 h-3.5" />
+                          <span>Turnout</span>
+                        </button>
                       </>
+                    )}
+
+                    {(isDraft || isPending) && (
+                      <Link
+                        to={`/organizer/events/${evt._id}/edit`}
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 inline-flex items-center space-x-1"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Edit Proposal</span>
+                      </Link>
                     )}
 
                     {isDraft && (
@@ -215,13 +254,13 @@ export const ManageEventsPage = () => {
                     )}
 
                     {isRejected && (
-                      <button
-                        onClick={() => handleSubmitDraft(evt._id)}
-                        disabled={actionLoading}
-                        className="px-3 py-1.5 rounded-lg bg-academic-blue text-white font-semibold hover:bg-blue-700"
+                      <Link
+                        to={`/organizer/events/${evt._id}/edit`}
+                        className="px-3 py-1.5 rounded-lg bg-academic-blue text-white font-semibold hover:bg-blue-700 inline-flex items-center space-x-1"
                       >
-                        Resubmit Proposal
-                      </button>
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Revise &amp; Resubmit</span>
+                      </Link>
                     )}
                   </div>
 
@@ -300,10 +339,58 @@ export const ManageEventsPage = () => {
               disabled={actionLoading}
               className="px-4 py-1.5 rounded-lg bg-academic-navy text-white font-semibold hover:bg-slate-800 disabled:opacity-50"
             >
-              {actionLoading ? 'Broadcasting...' : 'Broadcast to Attendees'}
+              {actionLoading ? 'Dispatching...' : 'Send Announcement'}
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Turnout Analytics Modal */}
+      <Modal
+        isOpen={analyticsModalOpen}
+        onClose={() => setAnalyticsModalOpen(false)}
+        title={`Turnout Analytics: ${selectedEvent?.title}`}
+      >
+        {loadingAnalytics ? (
+          <div className="py-8 text-center text-xs text-slate-500">Calculating turnout metrics...</div>
+        ) : analyticsData ? (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-3 gap-3">
+              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-center">
+                <span className="text-slate-500 block">Registered</span>
+                <strong className="text-lg text-academic-navy">{analyticsData.registeredCount}</strong>
+              </div>
+              <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-center">
+                <span className="text-emerald-700 block">Attended</span>
+                <strong className="text-lg text-emerald-800">{analyticsData.attendedCount}</strong>
+              </div>
+              <div className="p-3 bg-blue-50 rounded-lg border border-blue-200 text-center">
+                <span className="text-academic-blue block">Turnout Rate</span>
+                <strong className="text-lg text-academic-navy">{analyticsData.turnoutPercentage}%</strong>
+              </div>
+            </div>
+
+            <div>
+              <h4 className="font-bold text-slate-800 mb-2">Department Participation Breakdown</h4>
+              {analyticsData.departmentBreakdown?.length > 0 ? (
+                <div className="space-y-2">
+                  {analyticsData.departmentBreakdown.map((dept) => (
+                    <div key={dept.department} className="flex justify-between items-center p-2 bg-slate-50 rounded border border-slate-100">
+                      <span className="font-semibold text-slate-800">{dept.department}</span>
+                      <span className="text-slate-600 font-mono">
+                        {dept.attendedCount} attended / {dept.count} registered
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-slate-500 italic">No participant records yet.</p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="py-6 text-center text-xs text-academic-error">Unable to load turnout analytics.</div>
+        )}
       </Modal>
     </div>
   );

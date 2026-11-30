@@ -1,7 +1,7 @@
-{
+﻿{
   "name": "eventnext-server",
   "version": "1.0.0",
-  "description": "EventNext - Campus Event Management Platform Backend API",
+  "description": "EventNest - Campus Event Management Platform Backend API",
   "main": "src/server.js",
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "seed:admin": "node src/utils/seeder.js",
     "seed:demo": "node src/utils/demoSeeder.js",
     "verify:smtp": "node src/utils/verifySmtp.js",
+    "verify:cloudinary": "node src/utils/verifyCloudinary.js",
     "test:unit": "node --test tests/*.test.js",
     "test:integration": "node --test --test-concurrency=1 tests/integration/*.test.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js tests/integration/*.test.js"
@@ -21,10 +22,11 @@
     "mongodb",
     "campus-events"
   ],
-  "author": "EventNext Team",
+  "author": "EventNest Team",
   "license": "ISC",
   "dependencies": {
     "bcryptjs": "^2.4.3",
+    "cloudinary": "^2.11.0",
     "cookie-parser": "^1.4.6",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
@@ -34,6 +36,7 @@
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.5.2",
+    "multer": "^2.5.0",
     "nodemailer": "^6.9.14"
   },
   "devDependencies": {

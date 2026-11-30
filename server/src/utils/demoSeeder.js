@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+﻿import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { config } from '../config/environment.js';
 import { User } from '../models/User.js';
@@ -14,7 +14,7 @@ import { generateQRHash } from '../controllers/registrationController.js';
 const seedDemoData = async () => {
   try {
     console.log('[Demo Seeder] Connecting to MongoDB...');
-    await mongoose.connect(config.mongoUri, { dbName: 'eventnext' });
+    await mongoose.connect(config.mongoUri, { dbName: 'EventNest' });
     console.log('[Demo Seeder] Connected to database.');
 
     const defaultPassword = await bcrypt.hash('DemoPass123!', 10);
@@ -299,7 +299,7 @@ const seedDemoData = async () => {
     ]);
 
     console.log('\n======================================================');
-    console.log('  EventNext Demonstration Seeding Completed Successfully! ');
+    console.log('  EventNest Demonstration Seeding Completed Successfully! ');
     console.log('======================================================');
     console.log('Demo Credentials (Password for all: DemoPass123!):');
     console.log('  Admin:     admin.dsw@kiet.edu');

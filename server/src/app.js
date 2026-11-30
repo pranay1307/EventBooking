@@ -39,11 +39,24 @@ app.set('trust proxy', 1);
 // Security HTTP headers
 app.use(helmet());
 
+// Helper for local development mobile/LAN testing (EN-006)
+const isDevPrivateIpOrigin = (origin) => {
+  if (config.nodeEnv !== 'development' || !origin) return false;
+  return /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/.test(
+    origin
+  );
+};
+
 // Cross-Origin Resource Sharing with explicit origin allowlist
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || config.corsAllowedOrigins.includes(origin) || origin === config.clientUrl) {
+      if (
+        !origin ||
+        config.corsAllowedOrigins.includes(origin) ||
+        origin === config.clientUrl ||
+        isDevPrivateIpOrigin(origin)
+      ) {
         callback(null, true);
       } else {
         callback(new Error('Blocked by CORS policy'));

@@ -9,17 +9,24 @@ import {
   Building,
   BarChart3,
   AlertTriangle,
-  ArrowRight
+  ArrowRight,
+  Settings
 } from 'lucide-react';
 import api from '../../services/api.js';
+import { useCampusConfig } from '../../context/ConfigContext.jsx';
 import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';
+import { CampusSettingsModal } from '../../components/admin/CampusSettingsModal.jsx';
 
 export const AdminDashboard = () => {
+  const { campusConfig, refreshConfig } = useCampusConfig();
   const [stats, setStats] = useState(null);
   const [pendingProposals, setPendingProposals] = useState([]);
   const [recentLogs, setRecentLogs] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  // Campus Config Modal
+  const [configModalOpen, setConfigModalOpen] = useState(false);
 
   useEffect(() => {
     const fetchDashboardData = async () => {
@@ -43,9 +50,11 @@ export const AdminDashboard = () => {
     fetchDashboardData();
   }, []);
 
+  const handleOpenConfigModal = () => setConfigModalOpen(true);
+
   if (loading) {
     return (
-      <div className="space-y-6 animate-pulse">
+      <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-6 animate-pulse">
         <div className="h-8 bg-slate-200 rounded w-1/4"></div>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((i) => (
@@ -59,7 +68,6 @@ export const AdminDashboard = () => {
 
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-8">
-      {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-6 border-b border-slate-200">
         <div>
           <h1 className="text-2xl font-bold text-academic-navy">Institutional Admin Console</h1>
@@ -67,7 +75,7 @@ export const AdminDashboard = () => {
             Campus event oversight, venue scheduling, role governance, and compliance audit trail.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <Link to="/admin/proposals">
             <Button variant="secondary" icon={Clock}>
               Review Queue ({stats?.pendingProposals || 0})
@@ -78,6 +86,9 @@ export const AdminDashboard = () => {
               Manage Venues
             </Button>
           </Link>
+          <Button variant="outline" icon={Settings} onClick={handleOpenConfigModal}>
+            Campus Settings
+          </Button>
         </div>
       </div>
 
@@ -91,7 +102,7 @@ export const AdminDashboard = () => {
             </div>
           </div>
           <div className="text-2xl font-bold text-academic-navy mt-3">{stats?.totalUsers || 0}</div>
-          <div className="text-xs text-slate-500 mt-1">Active college community</div>
+          <div className="text-xs text-slate-500 mt-1">Registered student accounts</div>
         </div>
 
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
@@ -113,7 +124,7 @@ export const AdminDashboard = () => {
             </div>
           </div>
           <div className="text-2xl font-bold text-academic-navy mt-3">{stats?.activeEvents || 0}</div>
-          <div className="text-xs text-slate-500 mt-1">Approved & upcoming</div>
+          <div className="text-xs text-slate-500 mt-1">Approved &amp; upcoming</div>
         </div>
 
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
@@ -128,9 +139,8 @@ export const AdminDashboard = () => {
         </div>
       </div>
 
-      {/* Main Content Grid: Pending Proposals & Audit Stream */}
+      {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Pending Proposals Desk (2 cols) */}
         <div className="lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-academic-navy flex items-center gap-2">
@@ -183,7 +193,6 @@ export const AdminDashboard = () => {
           </div>
         </div>
 
-        {/* Recent Audit Activity (1 col) */}
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-academic-navy flex items-center gap-2">
@@ -221,6 +230,14 @@ export const AdminDashboard = () => {
           </div>
         </div>
       </div>
+
+      {/* Campus Settings Modal — tabbed CampusSettingsModal */}
+      <CampusSettingsModal
+        isOpen={configModalOpen}
+        onClose={() => setConfigModalOpen(false)}
+        campusConfig={campusConfig}
+        onConfigUpdated={refreshConfig}
+      />
     </div>
   );
 };

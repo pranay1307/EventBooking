@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+﻿import crypto from 'crypto';
 import { User } from '../models/User.js';
 import { getOrCreateCampusConfig } from '../models/CampusConfig.js';
 import { ROLES, OTP_CONFIG } from '../config/constants.js';
@@ -16,7 +16,12 @@ import {
   setRefreshTokenCookie,
   clearRefreshTokenCookie
 } from '../services/authService.js';
-import { sendVerificationOtpEmail, sendPasswordResetEmail } from '../services/emailService.js';
+import {
+  sendVerificationOtpEmail,
+  sendPasswordResetOtpEmail,
+  sendPasswordResetSuccessEmail,
+  sendPasswordResetEmail
+} from '../services/emailService.js';
 
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 const PHONE_REGEX = /^\d{10}$/;
@@ -50,6 +55,11 @@ export const generateSixDigitOtp = () => {
 
 export const computeOtpDigest = ({ userId, email, challengeId, otp }) => {
   const payload = `${userId.toString()}:${email.toLowerCase()}:${challengeId}:${otp}:EMAIL_VERIFICATION`;
+  return crypto.createHmac('sha256', config.jwt.otpSecret).update(payload).digest('hex');
+};
+
+export const computePasswordResetOtpDigest = ({ userId, email, challengeId, otp }) => {
+  const payload = `${userId.toString()}:${email.toLowerCase()}:${challengeId}:${otp}:PASSWORD_RESET`;
   return crypto.createHmac('sha256', config.jwt.otpSecret).update(payload).digest('hex');
 };
 
@@ -335,7 +345,7 @@ export const verifyEmail = catchAsync(async (req, res, next) => {
 
   res.status(200).json({
     success: true,
-    message: 'Email verified successfully! You can now sign in to your EventNext account.',
+    message: 'Email verified successfully! You can now sign in to your EventNest account.',
     data: {
       isEmailVerified: true,
       email: verifiedUser.email
@@ -546,42 +556,166 @@ export const changePassword = catchAsync(async (req, res, next) => {
 
 export const forgotPassword = catchAsync(async (req, res, next) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-  if (!email) {
-    return next(new AppError('Please provide your registered email address.', 400));
+  if (!email || !EMAIL_REGEX.test(email)) {
+    return next(new AppError('Please provide a valid registered email address.', 400));
   }
 
-  const user = await User.findOne({ email });
+  const user = await User.findOne({ email }).select(
+    '+passwordResetOtpLastSentAt +passwordResetOtpResendCount'
+  );
 
-  if (!user) {
+  // Generic security response if user not found or suspended (prevents account enumeration)
+  if (!user || !user.isActive) {
     return res.status(200).json({
       success: true,
-      message: 'If an account exists with that email, a password reset link has been dispatched.'
+      emailDelivered: true,
+      message: 'If an account exists with that email, a 6-digit verification code has been dispatched.'
     });
   }
 
-  const resetToken = crypto.randomBytes(32).toString('hex');
+  // 60-second cooldown check
+  const now = Date.now();
+  if (user.passwordResetOtpLastSentAt) {
+    const elapsedMs = now - new Date(user.passwordResetOtpLastSentAt).getTime();
+    if (elapsedMs < OTP_CONFIG.RESEND_COOLDOWN_MS) {
+      const retryAfterSeconds = Math.ceil((OTP_CONFIG.RESEND_COOLDOWN_MS - elapsedMs) / 1000);
+      const err = new AppError(`Please wait ${retryAfterSeconds} seconds before requesting another code.`, 429);
+      err.retryAfterSeconds = retryAfterSeconds;
+      return next(err);
+    }
+  }
+
+  const campusConfig = await getOrCreateCampusConfig();
+  const otp = generateSixDigitOtp();
+  const challengeId = crypto.randomBytes(16).toString('hex');
+  const digest = computePasswordResetOtpDigest({
+    userId: user._id,
+    email: user.email,
+    challengeId,
+    otp
+  });
+
   await User.updateOne(
     { _id: user._id },
     {
       $set: {
-        passwordResetToken: hashToken(resetToken),
-        passwordResetExpires: new Date(Date.now() + 60 * 60 * 1000)
+        passwordResetOtpChallengeId: challengeId,
+        passwordResetOtpDigest: digest,
+        passwordResetOtpExpires: new Date(now + OTP_CONFIG.EXPIRES_IN_MS), // 5 min
+        passwordResetOtpAttempts: 0,
+        passwordResetOtpLastSentAt: new Date(now)
+      },
+      $unset: {
+        passwordResetAuthToken: '',
+        passwordResetAuthExpires: ''
       }
     }
   );
 
-  await sendPasswordResetEmail(user.email, resetToken);
+  try {
+    await sendPasswordResetOtpEmail({
+      email: user.email,
+      fullName: user.fullName,
+      otp,
+      campusName: campusConfig.campusName
+    });
+  } catch (mailErr) {
+    await User.updateOne({ _id: user._id }, { $unset: { passwordResetOtpLastSentAt: '' } });
+    return next(mailErr);
+  }
 
   res.status(200).json({
     success: true,
-    message: 'If an account exists with that email, a password reset link has been dispatched.'
+    emailDelivered: true,
+    cooldownSeconds: Math.ceil(OTP_CONFIG.RESEND_COOLDOWN_MS / 1000),
+    message: 'If an account exists with that email, a 6-digit verification code has been dispatched.'
+  });
+});
+
+export const verifyPasswordResetOtp = catchAsync(async (req, res, next) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const otp = typeof req.body?.otp === 'string' ? req.body.otp.trim() : '';
+
+  if (!email || !EMAIL_REGEX.test(email)) {
+    return next(new AppError('A valid email address is required.', 400));
+  }
+
+  if (!/^\d{6}$/.test(otp)) {
+    return next(new AppError('Please enter a valid 6-digit numeric OTP.', 400));
+  }
+
+  const user = await User.findOne({ email }).select(
+    '+passwordResetOtpDigest +passwordResetOtpChallengeId +passwordResetOtpExpires +passwordResetOtpAttempts'
+  );
+
+  if (!user || !user.passwordResetOtpDigest || !user.passwordResetOtpChallengeId || !user.passwordResetOtpExpires) {
+    return next(new AppError('No active password reset code found. Please request a new code.', 400));
+  }
+
+  if (new Date() > new Date(user.passwordResetOtpExpires)) {
+    return next(new AppError('This verification code has expired (5-minute limit). Please request a new code.', 400));
+  }
+
+  if ((user.passwordResetOtpAttempts || 0) >= OTP_CONFIG.MAX_ATTEMPTS) {
+    await User.updateOne(
+      { _id: user._id },
+      { $unset: { passwordResetOtpDigest: '', passwordResetOtpChallengeId: '', passwordResetOtpExpires: '' } }
+    );
+    return next(new AppError('Maximum verification attempts exceeded. Please request a new code.', 400));
+  }
+
+  const expectedDigest = computePasswordResetOtpDigest({
+    userId: user._id,
+    email: user.email,
+    challengeId: user.passwordResetOtpChallengeId,
+    otp
+  });
+
+  if (!timingSafeDigestEqual(user.passwordResetOtpDigest, expectedDigest)) {
+    await User.updateOne({ _id: user._id }, { $inc: { passwordResetOtpAttempts: 1 } });
+    return next(new AppError('Incorrect verification code. Please check your inbox and try again.', 400));
+  }
+
+  // Issue single-use purpose-bound reset authorization token (valid for 15 minutes)
+  const resetAuthToken = crypto.randomBytes(32).toString('hex');
+  const hashedAuthToken = hashToken(resetAuthToken);
+
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        passwordResetAuthToken: hashedAuthToken,
+        passwordResetAuthExpires: new Date(Date.now() + 15 * 60 * 1000)
+      },
+      // Atomically unset OTP challenge to prevent reuse
+      $unset: {
+        passwordResetOtpDigest: '',
+        passwordResetOtpChallengeId: '',
+        passwordResetOtpExpires: '',
+        passwordResetOtpAttempts: ''
+      }
+    }
+  );
+
+  res.status(200).json({
+    success: true,
+    resetAuthToken,
+    message: 'Verification code confirmed. You may now choose a new password.'
   });
 });
 
 export const resetPassword = catchAsync(async (req, res, next) => {
-  const { token, newPassword } = req.body;
-  if (!token || !newPassword) {
-    return next(new AppError('Token and new password are required.', 400));
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const resetAuthToken = typeof req.body?.resetAuthToken === 'string' ? req.body.resetAuthToken : (typeof req.body?.token === 'string' ? req.body.token : '');
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  const confirmPassword = typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+
+  if (!email || !resetAuthToken || !newPassword) {
+    return next(new AppError('Email, reset authorization token, and new password are required.', 400));
+  }
+
+  if (confirmPassword && newPassword !== confirmPassword) {
+    return next(new AppError('Password confirmation does not match.', 400));
   }
 
   const policyErr = validatePasswordPolicy(newPassword);
@@ -589,26 +723,38 @@ export const resetPassword = catchAsync(async (req, res, next) => {
     return next(new AppError(policyErr, 400));
   }
 
-  const hashedToken = hashToken(token);
+  const hashedAuthToken = hashToken(resetAuthToken);
   const user = await User.findOne({
-    passwordResetToken: hashedToken,
-    passwordResetExpires: { $gt: Date.now() }
+    email,
+    passwordResetAuthToken: hashedAuthToken,
+    passwordResetAuthExpires: { $gt: Date.now() }
   });
 
   if (!user) {
-    return next(new AppError('Password reset link is invalid or has expired.', 400));
+    return next(new AppError('Password reset authorization is invalid or has expired. Please restart recovery.', 400));
   }
 
   user.password = newPassword;
-  user.passwordResetToken = undefined;
-  user.passwordResetExpires = undefined;
+  user.passwordResetAuthToken = undefined;
+  user.passwordResetAuthExpires = undefined;
   await user.save({ validateModifiedOnly: true });
 
   await revokeAllUserSessions(user._id);
   clearRefreshTokenCookie(res);
 
+  try {
+    const campusConfig = await getOrCreateCampusConfig();
+    await sendPasswordResetSuccessEmail({
+      email: user.email,
+      fullName: user.fullName,
+      campusName: campusConfig.campusName
+    });
+  } catch {
+    // Non-fatal if confirmation email delivery encounters error
+  }
+
   res.status(200).json({
     success: true,
-    message: 'Password reset successful. You may now log in with your new credentials.'
+    message: 'Password reset successful. All active sessions have been revoked. Please sign in with your new password.'
   });
 });

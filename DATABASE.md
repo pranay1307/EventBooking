@@ -1,5 +1,5 @@
-# Database Architecture & Data Dictionary
-## EventNext — Campus Event Management Platform for KIET Group of Institutions
+﻿# Database Architecture & Data Dictionary
+## EventNest — Campus Event Management Platform for KIET Group of Institutions
 
 **Document Version:** 1.1.0  
 **Authors:** Senior Software Architect & Security Engineer  
@@ -10,13 +10,13 @@
 
 ## 1. Database Overview & Security Strategy
 
-MongoDB was selected as the persistence store for EventNext to deliver rich document modeling, compound indexes, and multi-document ACID transactions without the overhead of heavy relational migrations.
+MongoDB was selected as the persistence store for EventNest to deliver rich document modeling, compound indexes, and multi-document ACID transactions without the overhead of heavy relational migrations.
 
 ### Key Architectural Principles
 1. **Decoupled Institutional Data:** Data models do not rely on hardcoded integration with internal college registries. All institutional entities (departments, venues, clubs) are modular and dynamic.
 2. **Immutable Role Assignment on Signup:** The `User` schema enforces `role: 'Student'` by default. Public signup controllers never persist client-provided role fields.
 3. **Email Verification State Machine:** New accounts persist `isEmailVerified: false` with a hashed verification token until ownership is confirmed.
-4. **Hashed Refresh Token Storage:** To prevent stolen tokens from being harvested if the database is read, only the SHA-256 hash of the refresh token (`refreshTokenHash`) is persisted.
+4. **Hashed Session & OTP Storage:** Refresh tokens are stored in a dedicated `Session` collection (`refreshTokenHash` SHA-256 digest + `familyId`), and 6-digit email OTPs are stored exclusively as HMAC-SHA256 digests (`emailOtpDigest`) bound to `OTP_SECRET` and challenge IDs.
 5. **ACID Transaction Guarantees:** Multi-document Mongoose transactions guarantee consistency during concurrent seat booking, cancellation, and venue approvals.
 
 ---
@@ -44,9 +44,10 @@ erDiagram
         string passwordHash
         string role "Student | Organizer | Admin"
         boolean isEmailVerified
-        string emailVerificationToken
-        date emailVerificationExpires
-        string refreshTokenHash
+        string emailOtpDigest
+        string emailOtpChallengeId
+        date emailOtpExpires
+        int emailOtpAttempts
         string universityRollNo UK
         string department
         int year "1 | 2 | 3 | 4"
@@ -101,6 +102,7 @@ erDiagram
         ObjectId studentId FK
         string ticketNumber UK
         string qrVerificationHash
+        int ticketVersion "Incremented on re-registration to invalidate cancelled passes"
         string status "REGISTERED | ATTENDED | CANCELLED"
         date registeredAt
         date checkedInAt
@@ -156,13 +158,13 @@ Stores identity, academic affiliations, email verification tokens, and role cred
 | `password` | `String` | Required, Min: 8, Select: false | Bcrypt hashed password. |
 | `role` | `String` | Enum: `['Student', 'Organizer', 'Admin']`, Default: `'Student'` | Privilege role. Immutable during public registration. |
 | `isEmailVerified` | `Boolean` | Default: `false` | Gate preventing registration until verified. |
-| `emailVerificationToken` | `String` | Select: false | SHA-256 hash of email verification token. |
-| `emailVerificationExpires` | `Date` | Select: false | Expiration timestamp (24h from issuance). |
-| `refreshTokenHash` | `String` | Select: false | SHA-256 hash of active refresh token. |
-| `universityRollNo` | `String` | Unique, Sparse, Uppercase | Student University Roll Number. |
-| `department` | `String` | Required, Enum: `['CSE', 'CS', 'IT', 'CSIT', 'ECE', 'EN', 'ME', 'CE', 'Pharmacy', 'MCA', 'MBA']` | Department affiliation. |
-| `year` | `Number` | Enum: `[1, 2, 3, 4]`, Optional | Academic year. |
-| `section` | `String` | Optional, Max: 5 | Section identifier. |
+| `emailOtpDigest` | `String` | Select: false | HMAC-SHA256 digest of 6-digit verification OTP bound to `OTP_SECRET` and challenge ID. |
+| `emailOtpExpires` | `Date` | Select: false | Expiration timestamp (5 minutes from issuance). |
+| `emailOtpAttempts` | `Number` | Default: 0, Select: false | Attempt counter (capped at 5 incorrect guesses per challenge). |
+| `universityRollNo` | `String` | Partial Unique (`$gt: ''`), Uppercase | Required for new Student accounts; omitted for Admin accounts. |
+| `department` | `String` | Required, Enum | Department affiliation (`CSE`, `IT`, `MCA`, ..., `Administration`). |
+| `year` | `Number` | Enum: `[1, 2, 3, 4]`, Required for new Students | Academic year. |
+| `section` | `String` | Required for new Students, Max: 5 | Section identifier (`A`-`F`). |
 | `phoneNumber` | `String` | Required, 10-digit regex | Contact number. |
 | `avatarUrl` | `String` | Default: Dicebear URL | Profile avatar image. |
 | `isActive` | `Boolean` | Default: `true` | Admin suspension flag. |
@@ -447,7 +449,7 @@ export const approveProposalTransaction = async (eventId, adminId, remarks) => {
 
 ## 5. Database Bootstrapping & CLI Admin Seeder
 
-To eliminate the security flaw of public Admin signup, EventNext provides a dedicated, idempotent seeder script (`server/src/utils/seeder.js`):
+To eliminate the security flaw of public Admin signup, EventNest provides a dedicated, idempotent seeder script (`server/src/utils/seeder.js`):
 
 ```bash
 npm run seed:admin

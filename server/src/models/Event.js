@@ -84,6 +84,37 @@ const eventSchema = new mongoose.Schema(
       type: [String],
       default: []
     },
+    announcements: [
+      {
+        title: { type: String, required: true },
+        message: { type: String, required: true },
+        sentBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        sentAt: { type: Date, default: Date.now },
+        recipientCount: { type: Number, default: 0 }
+      }
+    ],
+    clubRef: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Club'
+    },
+    posterUrl: {
+      type: String
+    },
+    posterPublicId: {
+      type: String
+    },
+    logoUrl: {
+      type: String
+    },
+    logoPublicId: {
+      type: String
+    },
+    gallery: [
+      {
+        url: { type: String, required: true },
+        publicId: { type: String }
+      }
+    ],
     eligibility: {
       type: String,
       default: 'Open to all students'

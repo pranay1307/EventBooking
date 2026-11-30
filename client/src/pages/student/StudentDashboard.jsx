@@ -1,36 +1,58 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, Ticket, CheckCircle2, BellRing, ArrowRight, Clock } from 'lucide-react';
+import { Calendar, Ticket, CheckCircle2, BellRing, ArrowRight, CheckCheck, AlertTriangle } from 'lucide-react';
 import api from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { Badge } from '../../components/common/Badge.jsx';
-import { SkeletonCard } from '../../components/common/SkeletonCard.jsx';
 
 export const StudentDashboard = () => {
   const { user } = useAuth();
   const [passes, setPasses] = useState([]);
   const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const fetchDashboardData = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [passesRes, notifRes] = await Promise.all([
+        api.get('/registrations/my-passes'),
+        api.get('/notifications')
+      ]);
+      setPasses(passesRes.data?.data || []);
+      setNotifications(notifRes.data?.data?.notifications || []);
+      setUnreadCount(notifRes.data?.data?.unreadCount || 0);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Unable to load dashboard records.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const fetchDashboardData = async () => {
-      setLoading(true);
-      try {
-        const [passesRes, notifRes] = await Promise.all([
-          api.get('/registrations/my-passes'),
-          api.get('/notifications')
-        ]);
-        setPasses(passesRes.data?.data || []);
-        setNotifications(notifRes.data?.data?.notifications || []);
-      } catch (err) {
-        console.error('Failed to load student dashboard:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     fetchDashboardData();
-  }, []);
+  }, [fetchDashboardData]);
+
+  const handleMarkAsRead = async (notifId) => {
+    try {
+      await api.patch(`/notifications/${notifId}/read`);
+      setNotifications((prev) => prev.map((n) => (n._id === notifId ? { ...n, isRead: true } : n)));
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+    } catch {
+      // Non-critical
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.patch('/notifications/read-all');
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      setUnreadCount(0);
+    } catch {
+      // Non-critical
+    }
+  };
 
   const registeredCount = passes.filter((p) => p.status === 'REGISTERED').length;
   const attendedCount = passes.filter((p) => p.status === 'ATTENDED').length;
@@ -38,6 +60,24 @@ export const StudentDashboard = () => {
 
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-8">
+      {/* Incomplete Legacy Profile Alert */}
+      {user && user.profileComplete === false && (
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-900">
+          <div className="flex items-center space-x-2.5">
+            <AlertTriangle className="w-5 h-5 text-academic-warning flex-shrink-0" />
+            <span>
+              <strong>Profile Incomplete:</strong> Please complete your University Roll Number and academic details before registering for campus events.
+            </span>
+          </div>
+          <Link
+            to="/student/profile"
+            className="px-3 py-1.5 rounded-lg bg-academic-navy text-white font-semibold hover:bg-slate-800 flex-shrink-0"
+          >
+            Complete Profile &rarr;
+          </Link>
+        </div>
+      )}
+
       {/* Welcome Banner */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
@@ -48,7 +88,7 @@ export const StudentDashboard = () => {
             Welcome back, {user?.fullName?.split(' ')[0]}!
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Department of {user?.department} • Roll No: {user?.universityRollNo || 'N/A'}
+            Department of {user?.department} • Roll No: {user?.universityRollNo || 'Pending Completion'}
           </p>
         </div>
 
@@ -60,6 +100,15 @@ export const StudentDashboard = () => {
           <ArrowRight className="w-3.5 h-3.5" />
         </Link>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-academic-error flex items-center justify-between">
+          <span>{error}</span>
+          <button onClick={fetchDashboardData} className="font-semibold underline">
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* KPI Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
@@ -88,15 +137,14 @@ export const StudentDashboard = () => {
             <BellRing className="w-6 h-6" />
           </div>
           <div>
-            <span className="text-xs font-semibold text-slate-500 block">Notifications</span>
-            <span className="text-2xl font-black text-slate-900">{notifications.length}</span>
+            <span className="text-xs font-semibold text-slate-500 block">Unread Notifications</span>
+            <span className="text-2xl font-black text-slate-900">{unreadCount}</span>
           </div>
         </div>
       </div>
 
       {/* Main Grid: Upcoming Passes & Notifications */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* Upcoming Passes Preview */}
         <div className="lg:col-span-7 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
             <h2 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
@@ -156,19 +204,42 @@ export const StudentDashboard = () => {
           )}
         </div>
 
-        {/* Notifications Column */}
+        {/* Interactive Notifications Column */}
         <div className="lg:col-span-5 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
             <h2 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
               <BellRing className="w-4 h-4 text-academic-blue" />
-              <span>Recent Announcements & Alerts</span>
+              <span>Notifications ({unreadCount} unread)</span>
             </h2>
+            {unreadCount > 0 && (
+              <button
+                onClick={handleMarkAllRead}
+                className="inline-flex items-center space-x-1 text-[11px] font-semibold text-academic-blue hover:underline"
+              >
+                <CheckCheck className="w-3.5 h-3.5" />
+                <span>Mark all read</span>
+              </button>
+            )}
           </div>
 
           <div className="space-y-3 flex-grow text-xs text-slate-600">
-            {notifications.slice(0, 5).map((notif) => (
-              <div key={notif._id} className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <span className="font-bold text-slate-900 block mb-0.5">{notif.title}</span>
+            {notifications.slice(0, 6).map((notif) => (
+              <div
+                key={notif._id}
+                className={`p-3 rounded-lg border transition-colors ${notif.isRead ? 'bg-slate-50 border-slate-200' : 'bg-blue-50/70 border-blue-200'
+                  }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-bold text-slate-900 block mb-0.5">{notif.title}</span>
+                  {!notif.isRead && (
+                    <button
+                      onClick={() => handleMarkAsRead(notif._id)}
+                      className="text-[10px] font-semibold text-academic-blue hover:underline flex-shrink-0"
+                    >
+                      Mark read
+                    </button>
+                  )}
+                </div>
                 <p className="line-clamp-2 text-slate-600">{notif.message}</p>
                 <span className="text-[10px] text-slate-400 mt-1 block">
                   {new Date(notif.createdAt).toLocaleDateString('en-IN')}

@@ -68,12 +68,12 @@ export const MyTicketsPage = () => {
       </div>
 
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           <div className="h-64 bg-slate-100 animate-pulse rounded-2xl" />
           <div className="h-64 bg-slate-100 animate-pulse rounded-2xl" />
         </div>
       ) : passes.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 print:block print:space-y-6">
           {passes.map((pass) => {
             const isRegistered = pass.status === 'REGISTERED';
             const isAttended = pass.status === 'ATTENDED';
@@ -82,19 +82,19 @@ export const MyTicketsPage = () => {
             return (
               <div
                 key={pass._id}
-                className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col justify-between"
+                className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col justify-between print:border-slate-800 print:shadow-none print:break-inside-avoid"
               >
                 {/* Top Ticket Header */}
                 <div className="p-5 bg-academic-navy text-white flex justify-between items-start">
-                  <div>
+                  <div className="min-w-0 pr-3">
                     <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider block">
                       {pass.eventId?.category || 'Campus Event'}
                     </span>
-                    <h2 className="text-base font-bold text-white tracking-tight line-clamp-1">
+                    <h2 className="text-base font-bold text-white tracking-tight line-clamp-2">
                       {pass.eventId?.title}
                     </h2>
                   </div>
-                  <div>
+                  <div className="flex-shrink-0">
                     {isAttended ? (
                       <Badge variant="success">Attended</Badge>
                     ) : isCancelled ? (
@@ -105,64 +105,67 @@ export const MyTicketsPage = () => {
                   </div>
                 </div>
 
-                {/* Ticket Body: QR Code and Metadata */}
-                <div className="p-5 grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                  {/* QR Code Container */}
-                  <div className="sm:col-span-5 flex flex-col items-center justify-center p-3 bg-slate-50 rounded-xl border border-slate-200">
+                {/* Ticket Body: Responsive QR Code and Metadata (EN-013) */}
+                <div className="p-5 flex flex-col sm:flex-row items-center sm:items-start gap-5">
+                  {/* QR Code Container with guaranteed quiet zone and aspect ratio */}
+                  <div className="flex-shrink-0 flex flex-col items-center justify-center p-3 bg-slate-50 rounded-xl border border-slate-200">
                     {pass.qrPayload && !isCancelled ? (
-                      <QRCodeSVG
-                        value={JSON.stringify(pass.qrPayload)}
-                        size={120}
-                        level="M"
-                        includeMargin={false}
-                      />
+                      <div className="bg-white p-1.5 rounded-lg border border-slate-100 shadow-2xs">
+                        <QRCodeSVG
+                          value={JSON.stringify(pass.qrPayload)}
+                          size={128}
+                          level="M"
+                          includeMargin={true}
+                        />
+                      </div>
                     ) : (
-                      <div className="w-[120px] h-[120px] flex items-center justify-center text-slate-400 text-xs text-center font-semibold">
+                      <div className="w-[128px] h-[128px] flex items-center justify-center text-slate-400 text-xs text-center font-semibold bg-slate-100 rounded-lg">
                         Pass Invalidated
                       </div>
                     )}
-                    <span className="text-[10px] font-mono font-bold text-slate-600 mt-2 block">
+                    <span className="text-[11px] font-mono font-bold text-slate-700 mt-2 block break-all text-center tracking-wide">
                       {pass.ticketNumber}
                     </span>
                   </div>
 
                   {/* Metadata Info */}
-                  <div className="sm:col-span-7 space-y-2 text-xs text-slate-600">
+                  <div className="flex-1 min-w-0 space-y-2.5 text-xs text-slate-600 w-full">
                     <div>
                       <span className="text-slate-400 block text-[10px] uppercase font-bold">Venue</span>
-                      <span className="font-semibold text-slate-800">
+                      <span className="font-semibold text-slate-800 block truncate">
                         {pass.eventId?.venueRef?.name || 'Campus Venue'}
                       </span>
                     </div>
 
                     <div>
                       <span className="text-slate-400 block text-[10px] uppercase font-bold">Event Timing</span>
-                      <span className="font-semibold text-slate-800">
+                      <span className="font-semibold text-slate-800 block">
                         {new Date(pass.eventId?.startDate).toLocaleDateString('en-IN', {
                           weekday: 'short',
                           month: 'short',
-                          day: 'numeric'
+                          day: 'numeric',
+                          year: 'numeric'
                         })} at {new Date(pass.eventId?.startDate).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>
 
                     <div>
-                      <span className="text-slate-400 block text-[10px] uppercase font-bold">Attendee</span>
-                      <span className="font-semibold text-slate-800">
+                      <span className="text-slate-400 block text-[10px] uppercase font-bold">Attendee ID / Roll No</span>
+                      <span className="font-semibold text-slate-800 font-mono block">
                         {pass.qrPayload?.studentRoll || 'Student Pass'}
                       </span>
                     </div>
 
                     {isAttended && pass.checkedInAt && (
-                      <div className="text-[11px] text-emerald-700 bg-emerald-50 p-2 rounded border border-emerald-200">
-                        Checked-in at {new Date(pass.checkedInAt).toLocaleTimeString()}
+                      <div className="text-[11px] text-emerald-800 bg-emerald-50 p-2 rounded-lg border border-emerald-200">
+                        Verified check-in at {new Date(pass.checkedInAt).toLocaleTimeString()}
                       </div>
                     )}
                   </div>
                 </div>
 
                 {/* Footer Controls */}
-                <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex justify-between items-center text-xs">
+                <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex justify-between items-center text-xs print:hidden">
                   <span className="text-[11px] text-slate-500">
                     Booked on {new Date(pass.registeredAt).toLocaleDateString('en-IN')}
                   </span>

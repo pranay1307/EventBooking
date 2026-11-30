@@ -3,6 +3,20 @@ import { Link } from 'react-router-dom';
 import { Calendar, MapPin, Users, ArrowRight } from 'lucide-react';
 import { Badge } from '../common/Badge.jsx';
 
+export const CATEGORY_FALLBACK_IMAGES = {
+  Technical: 'https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=900&q=80',
+  Hackathon: 'https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=900&q=80',
+  Cultural: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=80',
+  Sports: 'https://images.unsplash.com/photo-1531415074868-036b1c57e3ce?auto=format&fit=crop&w=900&q=80',
+  Workshop: 'https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=900&q=80',
+  Seminar: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=900&q=80'
+};
+
+export const getEventBannerImage = (event) => {
+  if (event?.bannerUrl && event.bannerUrl.trim()) return event.bannerUrl;
+  return CATEGORY_FALLBACK_IMAGES[event?.category] || CATEGORY_FALLBACK_IMAGES.Seminar;
+};
+
 export const EventCard = ({ event }) => {
   const startDate = event.startDate ? new Date(event.startDate) : null;
   const seatsLeft = Math.max(0, (event.maxCapacity || 0) - (event.registeredCount || 0));
@@ -23,16 +37,20 @@ export const EventCard = ({ event }) => {
       })
     : '';
 
+  const fallbackImg = CATEGORY_FALLBACK_IMAGES[event.category] || CATEGORY_FALLBACK_IMAGES.Seminar;
+
   return (
     <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col h-full group">
       {/* Event Banner */}
       <div className="relative h-44 bg-slate-100 overflow-hidden">
         <img
-          src={event.bannerUrl || 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=800&q=80'}
+          src={getEventBannerImage(event)}
           alt={event.title}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
           onError={(e) => {
-            e.target.src = 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=800&q=80';
+            if (e.target.src !== fallbackImg) {
+              e.target.src = fallbackImg;
+            }
           }}
         />
         <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
@@ -49,8 +67,13 @@ export const EventCard = ({ event }) => {
 
       {/* Event Details */}
       <div className="p-5 flex flex-col flex-grow">
-        <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-          {event.department || 'Campus Club'}
+        <div className="flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
+          <span className="truncate">{event.clubRef?.name || event.department || 'Campus Activity'}</span>
+          {event.clubRef && (
+            <span className="text-[9px] font-bold text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 flex-shrink-0">
+              {event.clubRef.organizationType?.replace('_', ' ') || 'CLUB'}
+            </span>
+          )}
         </div>
 
         <h3 className="text-base font-bold text-slate-900 group-hover:text-academic-blue transition-colors line-clamp-1 mb-2">

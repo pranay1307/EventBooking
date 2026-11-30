@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import {
   Calendar,
@@ -26,6 +26,10 @@ export const DashboardLayout = () => {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [location.pathname]);
+
   const handleLogout = async () => {
     await logout();
     navigate('/login');
@@ -35,11 +39,13 @@ export const DashboardLayout = () => {
     { name: 'Overview', path: '/student/dashboard', icon: LayoutDashboard },
     { name: 'My Tickets & Passes', path: '/student/tickets', icon: Ticket },
     { name: 'My Registrations', path: '/student/registrations', icon: ClipboardList },
+    { name: 'Notifications', path: '/notifications', icon: Bell },
     { name: 'Profile Settings', path: '/student/profile', icon: User }
   ];
 
   const organizerNav = [
     { name: 'Organizer Hub', path: '/organizer/dashboard', icon: LayoutDashboard },
+    { name: 'Club Leadership', path: '/organizer/clubs', icon: Shield },
     { name: 'Create Proposal', path: '/organizer/events/new', icon: PlusCircle },
     { name: 'Manage Events', path: '/organizer/events', icon: Calendar },
     { name: 'My Profile', path: '/student/profile', icon: User }
@@ -48,7 +54,8 @@ export const DashboardLayout = () => {
   const adminNav = [
     { name: 'Admin Console', path: '/admin/dashboard', icon: LayoutDashboard },
     { name: 'Event Approvals', path: '/admin/proposals', icon: ShieldCheck },
-    { name: 'User Management', path: '/admin/users', icon: Users },
+    { name: 'Clubs & Societies', path: '/admin/clubs', icon: Users },
+    { name: 'User Management', path: '/admin/users', icon: User },
     { name: 'Campus Venues', path: '/admin/venues', icon: Building },
     { name: 'Institutional Analytics', path: '/admin/analytics', icon: BarChart3 },
     { name: 'Audit Logs', path: '/admin/audit-logs', icon: FileText }
@@ -67,7 +74,7 @@ export const DashboardLayout = () => {
       <div className="md:hidden bg-academic-navy text-white px-4 py-3 flex items-center justify-between border-b border-slate-800">
         <Link to="/" className="flex items-center space-x-2">
           <Calendar className="w-5 h-5 text-academic-blue" />
-          <span className="font-bold text-sm tracking-tight">EventNext Portal</span>
+          <span className="font-bold text-sm tracking-tight">EventNest Portal</span>
         </Link>
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -90,7 +97,7 @@ export const DashboardLayout = () => {
               <div className="w-8 h-8 rounded bg-academic-blue flex items-center justify-center text-white">
                 <Calendar className="w-4 h-4" />
               </div>
-              <span className="font-bold text-white tracking-tight text-base">EventNext</span>
+              <span className="font-bold text-white tracking-tight text-base">EventNest</span>
             </Link>
           </div>
 

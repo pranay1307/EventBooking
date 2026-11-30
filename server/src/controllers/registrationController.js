@@ -39,14 +39,28 @@ const sanitizeCsvCell = (value) => {
   return `"${formulaSafe.replace(/"/g, '""')}"`;
 };
 
-const validateCheckInEligibility = (event) => {
+const validateCheckInEligibility = async (event) => {
   if (![EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING].includes(event.status)) {
     return `Event is not open for attendance. Current status: ${event.status}`;
   }
 
+  let openBeforeMs = 60 * 60 * 1000;
+  let closeAfterMs = 2 * 60 * 60 * 1000;
+  try {
+    const campusConfig = await getOrCreateCampusConfig();
+    if (campusConfig?.checkInSettings?.openMinutesBefore !== undefined) {
+      openBeforeMs = campusConfig.checkInSettings.openMinutesBefore * 60 * 1000;
+    }
+    if (campusConfig?.checkInSettings?.closeMinutesAfter !== undefined) {
+      closeAfterMs = campusConfig.checkInSettings.closeMinutesAfter * 60 * 1000;
+    }
+  } catch (err) {
+    // fallback to defaults
+  }
+
   const now = new Date();
-  const validStartTime = new Date(new Date(event.startDate).getTime() - 60 * 60 * 1000);
-  const validEndTime = new Date(new Date(event.endDate).getTime() + 2 * 60 * 60 * 1000);
+  const validStartTime = new Date(new Date(event.startDate).getTime() - openBeforeMs);
+  const validEndTime = new Date(new Date(event.endDate).getTime() + closeAfterMs);
 
   if (now < validStartTime || now > validEndTime) {
     return `Check-in is only permitted between ${validStartTime.toLocaleString()} and ${validEndTime.toLocaleString()}.`;
@@ -417,7 +431,7 @@ export const scanQRCode = catchAsync(async (req, res, next) => {
   const event = req.event;
 
   // 1. Event Status & Check-in Time Window
-  const eligibilityErr = validateCheckInEligibility(event);
+  const eligibilityErr = await validateCheckInEligibility(event);
   if (eligibilityErr) {
     return res.status(400).json({
       success: false,
@@ -541,7 +555,7 @@ export const manualCheckIn = catchAsync(async (req, res, next) => {
     return next(new AppError('University Roll Number is required for manual check-in.', 400));
   }
 
-  const eligibilityErr = validateCheckInEligibility(event);
+  const eligibilityErr = await validateCheckInEligibility(event);
   if (eligibilityErr) {
     return res.status(400).json({
       success: false,

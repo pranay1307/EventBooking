@@ -13,10 +13,58 @@ const api = axios.create({
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
-    'X-Client-App': 'EventNext',
+    'X-Client-App': 'EventNest',
     'X-Requested-With': 'XMLHttpRequest'
   }
 });
+
+// Centralized single-flight token refresh mechanism (EN-001A)
+let activeRefreshPromise = null;
+
+export const requestTokenRefresh = async () => {
+  if (activeRefreshPromise) {
+    return activeRefreshPromise;
+  }
+
+  activeRefreshPromise = (async () => {
+    try {
+      const response = await api.post('/auth/refresh-token');
+      const newToken = response.data?.data?.accessToken;
+      const user = response.data?.data?.user;
+      if (!newToken) {
+        throw new Error('No access token in refresh response');
+      }
+      setAccessToken(newToken);
+      return { accessToken: newToken, user };
+    } catch (err) {
+      // Grace window conflict handling (409): another concurrent request may have already acquired the token
+      if (err.response?.status === 409 && inMemoryToken) {
+        return { accessToken: inMemoryToken, user: null };
+      }
+      // If 409 and no token yet, attempt one short backoff retry before failing
+      if (err.response?.status === 409) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        try {
+          const retryRes = await api.post('/auth/refresh-token');
+          const newToken = retryRes.data?.data?.accessToken;
+          const user = retryRes.data?.data?.user;
+          if (newToken) {
+            setAccessToken(newToken);
+            return { accessToken: newToken, user };
+          }
+        } catch {
+          // Fall through to throw original rejection
+        }
+      }
+      setAccessToken(null);
+      throw err;
+    } finally {
+      activeRefreshPromise = null;
+    }
+  })();
+
+  return activeRefreshPromise;
+};
 
 // Request Interceptor: Attach JWT Bearer Token
 api.interceptors.request.use(
@@ -29,54 +77,36 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response Interceptor: Auto-Refresh on 401
-let isRefreshing = false;
-let failedQueue = [];
-
-const processQueue = (error, token = null) => {
-  failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token);
-    }
-  });
-  failedQueue = [];
-};
+// Response Interceptor: Single-Flight Refresh on 401
+const NON_REFRESHABLE_PATHS = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/verify-email',
+  '/auth/resend-verification',
+  '/auth/refresh-token',
+  '/auth/logout',
+  '/auth/forgot-password',
+  '/auth/reset-password'
+];
 
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
+    const status = error.response?.status;
+    const reqUrl = originalRequest?.url || '';
 
-    if (error.response?.status === 401 && !originalRequest._retry && !originalRequest.url.includes('/auth/login') && !originalRequest.url.includes('/auth/refresh-token')) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`;
-            return api(originalRequest);
-          })
-          .catch((err) => Promise.reject(err));
-      }
+    const isNonRefreshable = NON_REFRESHABLE_PATHS.some((p) => reqUrl.includes(p));
 
+    if (status === 401 && originalRequest && !originalRequest._retry && !isNonRefreshable) {
       originalRequest._retry = true;
-      isRefreshing = true;
 
       try {
-        const { data } = await api.post('/auth/refresh-token');
-        const newAccessToken = data.data.accessToken;
-        setAccessToken(newAccessToken);
-        processQueue(null, newAccessToken);
-        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+        const { accessToken } = await requestTokenRefresh();
+        originalRequest.headers.Authorization = `Bearer ${accessToken}`;
         return api(originalRequest);
       } catch (refreshError) {
-        processQueue(refreshError, null);
-        setAccessToken(null);
         return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
       }
     }
 

@@ -9,6 +9,7 @@ import {
   getMe,
   changePassword,
   forgotPassword,
+  verifyPasswordResetOtp,
   resetPassword
 } from '../controllers/authController.js';
 import { verifyToken } from '../middlewares/authMiddleware.js';
@@ -28,6 +29,7 @@ router.post('/login', authLimiter, login);
 router.post('/refresh-token', refreshToken);
 router.post('/logout', logout);
 router.post('/forgot-password', authLimiter, forgotPassword);
+router.post('/verify-reset-otp', otpVerifyIpLimiter, otpVerifyAccountLimiter, verifyPasswordResetOtp);
 router.post('/reset-password', authLimiter, resetPassword);
 
 // Authenticated routes

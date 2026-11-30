@@ -274,7 +274,11 @@ export const ProposalReviewPage = () => {
           )}
 
           <div className="text-sm text-slate-700">
-            You are about to <strong className={actionType === 'APPROVED' ? 'text-academic-success' : 'text-academic-error'}>{actionType}</strong> the proposal:
+            You are about to{' '}
+            <strong className={actionType === 'APPROVED' ? 'text-academic-success' : 'text-academic-error'}>
+              {actionType === 'APPROVED' ? 'approve' : 'reject'}
+            </strong>{' '}
+            this event proposal:
             <div className="font-semibold text-slate-900 mt-1 p-2 bg-slate-50 rounded border border-slate-100">
               "{selectedProposal?.title}"
             </div>
@@ -283,7 +287,7 @@ export const ProposalReviewPage = () => {
           {actionType === 'APPROVED' && selectedProposal?.hasConflict && (
             <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-academic-warning flex-shrink-0" />
-              <span>Warning: Potential venue overlap detected. OCC transaction will prevent accidental double-booking.</span>
+              <span>This venue is already booked during the selected time. Please choose another time or venue.</span>
             </div>
           )}
 
@@ -311,7 +315,7 @@ export const ProposalReviewPage = () => {
               variant={actionType === 'APPROVED' ? 'secondary' : 'danger'}
               loading={submitting}
             >
-              Confirm {actionType}
+              Confirm {actionType === 'APPROVED' ? 'Approval' : 'Rejection'}
             </Button>
           </div>
         </form>

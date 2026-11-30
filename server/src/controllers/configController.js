@@ -17,6 +17,7 @@ export const getPublicConfig = catchAsync(async (req, res) => {
       sections: campusConfig.sections,
       eventCategories: campusConfig.eventCategories,
       ticketPrefix: campusConfig.ticketPrefix,
+      checkInSettings: campusConfig.checkInSettings || { openMinutesBefore: 60, closeMinutesAfter: 120 },
       contactInfo: campusConfig.contactInfo,
       branding: campusConfig.branding
     }
@@ -34,6 +35,7 @@ export const updateCampusConfig = catchAsync(async (req, res, next) => {
     sections,
     eventCategories,
     ticketPrefix,
+    checkInSettings,
     contactInfo,
     branding
   } = req.body;
@@ -68,6 +70,15 @@ export const updateCampusConfig = catchAsync(async (req, res, next) => {
     const cleanPrefix = String(ticketPrefix).trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
     if (!cleanPrefix) return next(new AppError('Ticket prefix must contain alphanumeric characters.', 400));
     campusConfig.ticketPrefix = cleanPrefix;
+  }
+
+  if (checkInSettings && typeof checkInSettings === 'object') {
+    const openM = Number(checkInSettings.openMinutesBefore);
+    const closeM = Number(checkInSettings.closeMinutesAfter);
+    campusConfig.checkInSettings = {
+      openMinutesBefore: !Number.isNaN(openM) && openM >= 0 ? openM : (campusConfig.checkInSettings?.openMinutesBefore ?? 60),
+      closeMinutesAfter: !Number.isNaN(closeM) && closeM >= 0 ? closeM : (campusConfig.checkInSettings?.closeMinutesAfter ?? 120)
+    };
   }
 
   if (contactInfo && typeof contactInfo === 'object') {

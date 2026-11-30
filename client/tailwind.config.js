@@ -9,6 +9,7 @@ export default {
       colors: {
         academic: {
           navy: '#142B4A',     // Primary
+          indigo: '#4F46E5',   // Accent / CTA
           blue: '#2563EB',     // Secondary
           bg: '#FFFFFF',       // Main background
           alt: '#F5F7FA',      // Alternate background

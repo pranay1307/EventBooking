@@ -9,6 +9,7 @@ import {
   cancelEvent,
   getMyEvents,
   broadcastAnnouncement,
+  getEventAnnouncements,
   getEventAnalytics
 } from '../controllers/eventController.js';
 import { verifyToken, authorizeRoles } from '../middlewares/authMiddleware.js';
@@ -43,6 +44,7 @@ router.delete('/:id', verifyToken, authorizeRoles(ROLES.ORGANIZER, ROLES.ADMIN),
 
 // Announcements & Turnout Analytics
 router.post('/:id/announcements', verifyToken, authorizeRoles(ROLES.ORGANIZER, ROLES.ADMIN), checkEventOwnership, broadcastAnnouncement);
+router.get('/:id/announcements', verifyToken, authorizeRoles(ROLES.ORGANIZER, ROLES.ADMIN), checkEventOwnership, getEventAnnouncements);
 router.get('/:id/analytics', verifyToken, authorizeRoles(ROLES.ORGANIZER, ROLES.ADMIN), checkEventOwnership, getEventAnalytics);
 
 export default router;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+﻿import React, { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import {
@@ -59,7 +59,7 @@ export const GateScannerPage = () => {
             } catch (err) {
               setScanResult({
                 status: 'INVALID',
-                message: 'Unrecognized QR code format. Not an EventNext campus ticket.'
+                message: 'Unrecognized QR code format. Not an EventNest campus ticket.'
               });
             }
           },

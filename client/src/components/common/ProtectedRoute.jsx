@@ -1,10 +1,16 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 export const ProtectedRoute = ({ children, allowedRoles }) => {
   const { user, loading } = useAuth();
   const location = useLocation();
+
+  useEffect(() => {
+    if (user && location.pathname.includes('/dashboard')) {
+      localStorage.setItem('eventnest_last_dashboard', location.pathname);
+    }
+  }, [user, location.pathname]);
 
   if (loading) {
     return (
@@ -19,11 +25,18 @@ export const ProtectedRoute = ({ children, allowedRoles }) => {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (allowedRoles && !allowedRoles.includes(user.role)) {
-    // Redirect user to their own home dashboard
+  // Institutional Admins have global access to all dashboards
+  const isAuthorized =
+    !allowedRoles ||
+    user.role === 'Admin' ||
+    allowedRoles.includes(user.role) ||
+    (allowedRoles.includes('Organizer') && user.role === 'ClubHead');
+
+  if (!isAuthorized) {
+    // Redirect user to their own authorized dashboard (EN-001C)
     if (user.role === 'Admin') {
       return <Navigate to="/admin/dashboard" replace />;
-    } else if (user.role === 'Organizer') {
+    } else if (user.role === 'Organizer' || user.role === 'ClubHead') {
       return <Navigate to="/organizer/dashboard" replace />;
     } else {
       return <Navigate to="/student/dashboard" replace />;

@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+﻿import mongoose from 'mongoose';
 import { config } from '../config/environment.js';
 import { STUDENT_DEPARTMENTS, ACADEMIC_YEARS, SECTIONS, EVENT_CATEGORIES } from '../config/constants.js';
 
@@ -50,10 +50,24 @@ const campusConfigSchema = new mongoose.Schema(
       uppercase: true,
       trim: true
     },
+    checkInSettings: {
+      openMinutesBefore: {
+        type: Number,
+        default: 60,
+        min: 0,
+        max: 1440
+      },
+      closeMinutesAfter: {
+        type: Number,
+        default: 120,
+        min: 0,
+        max: 1440
+      }
+    },
     contactInfo: {
       officeName: { type: String, default: 'Dean of Student Welfare (DSW)' },
       officeLocation: { type: String, default: 'Administrative Wing, Campus Demonstration Office' },
-      supportEmail: { type: String, default: 'support.eventnext@kiet.edu' },
+      supportEmail: { type: String, default: 'support.EventNest@kiet.edu' },
       helpline: { type: String, default: '+91 (0120) 000-0000' }
     },
     branding: {
@@ -81,8 +95,18 @@ export const getOrCreateCampusConfig = async () => {
       academicYears: [...ACADEMIC_YEARS],
       sections: [...SECTIONS],
       eventCategories: [...EVENT_CATEGORIES],
-      ticketPrefix: config.campus.ticketPrefix || 'EVN'
+      ticketPrefix: config.campus.ticketPrefix || 'EVN',
+      checkInSettings: {
+        openMinutesBefore: 60,
+        closeMinutesAfter: 120
+      }
     });
+  } else if (!doc.checkInSettings || doc.checkInSettings.openMinutesBefore === undefined) {
+    doc.checkInSettings = {
+      openMinutesBefore: 60,
+      closeMinutesAfter: 120
+    };
+    await doc.save();
   }
   return doc;
 };

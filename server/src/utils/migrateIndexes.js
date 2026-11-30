@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+﻿import mongoose from 'mongoose';
 import { config } from '../config/environment.js';
 import { User } from '../models/User.js';
 
@@ -9,7 +9,7 @@ import { User } from '../models/User.js';
 const runSafeIndexMigration = async () => {
   try {
     console.log('[Migration] Connecting to MongoDB...');
-    await mongoose.connect(config.mongoUri, { dbName: 'eventnext' });
+    await mongoose.connect(config.mongoUri, { dbName: 'EventNest' });
 
     const normalized = await User.collection.updateMany(
       { universityRollNo: '' },

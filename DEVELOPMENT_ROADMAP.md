@@ -1,5 +1,5 @@
-# Development Roadmap, Testing & Deployment Plan
-## EventNext — Campus Event Management Platform for KIET Group of Institutions
+﻿# Development Roadmap, Testing & Deployment Plan
+## EventNest — Campus Event Management Platform for KIET Group of Institutions
 
 **Document Version:** 1.1.0  
 **Authors:** Senior Software Architect & Security Engineer  
@@ -11,7 +11,7 @@
 
 ## 1. Roadmap & Architecture Phasing
 
-The development plan structures EventNext as a production-grade, high-impact SDE-1 portfolio application. Essential MVP features are delivered first, followed by hardening and analytics.
+The development plan structures EventNest as a production-grade, high-impact SDE-1 portfolio application. Essential MVP features are delivered first, followed by hardening and analytics.
 
 ```
 Sprint 1: Identity, Auth & Privilege Protection (Weeks 1-2)
@@ -68,7 +68,7 @@ Sprint 5: Analytics, Feedback, CI/CD Hardening & Deployment (Weeks 9-10)
 - **Specific Security Test Cases:**
   - **SEC-01 (Privilege Escalation Defense):** Send `POST /api/v1/auth/register` with `{ role: "Admin" }` and `{ role: "Organizer" }`. Verify created document strictly has `role === 'Student'`.
   - **SEC-02 (Admin Seed Isolation):** Verify `POST /api/v1/auth/register` cannot create Admin accounts. Verify `npm run seed:admin` creates an Admin idempotently without exposing credentials via HTTP.
-  - **SEC-03 (Refresh Token Theft & Reuse Detection):** Call `/refresh-token` with a valid cookie, obtain new token. Call `/refresh-token` a second time with the *consumed* token. Verify server returns `401 Unauthorized` and wipes `refreshTokenHash` for that user.
+  - **SEC-03 (Refresh Token Theft & Reuse Detection):** Call `/refresh-token` with a valid cookie, obtain new rotated token. Simulate replay of the *consumed* token after the 5s race grace window. Verify server returns `401 Unauthorized` and revokes the active `Session` family for that user.
   - **SEC-04 (Hashed Token Storage):** Inspect MongoDB directly. Verify raw refresh tokens are never stored; only SHA-256 hashes are present.
   - **SEC-05 (Cookie Security):** Inspect `/login` response headers. Verify `refreshToken` cookie has `HttpOnly`, `SameSite=Lax`, and path restricted to `/api/v1/auth`.
 
@@ -187,26 +187,26 @@ Sprint 5: Analytics, Feedback, CI/CD Hardening & Deployment (Weeks 9-10)
 ```env
 PORT=5000
 NODE_ENV=production
-CLIENT_URL=https://eventnext.vercel.app
-MONGO_URI=mongodb+srv://<username>:<password>@cluster0.mongodb.net/eventnext?retryWrites=true&w=majority
+CLIENT_URL=https://EventNest.vercel.app
+MONGO_URI=mongodb+srv://<username>:<password>@cluster0.mongodb.net/EventNest?retryWrites=true&w=majority
 JWT_ACCESS_SECRET=high_entropy_jwt_access_secret_key_minimum_64_chars_2026
 JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_SECRET=high_entropy_jwt_refresh_secret_key_minimum_64_chars_2026
 JWT_REFRESH_EXPIRES_IN=7d
-QR_SECRET=hmac_signing_key_for_eventnext_qr_verification_2026
+QR_SECRET=hmac_signing_key_for_EventNest_qr_verification_2026
 ALLOWED_EMAIL_DOMAINS=kiet.edu
 RATE_LIMIT_WINDOW_MS=900000
 RATE_LIMIT_MAX_REQUESTS=300
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
-SMTP_USER=eventnext.campus@gmail.com
+SMTP_USER=EventNest.campus@gmail.com
 SMTP_PASS=app_specific_password_here
 ```
 
 **Frontend (`client/.env`):**
 ```env
-VITE_API_BASE_URL=https://eventnext-api.onrender.com/api/v1
-VITE_APP_NAME="EventNext — KIET Campus Events"
+VITE_API_BASE_URL=https://EventNest-api.onrender.com/api/v1
+VITE_APP_NAME="EventNest — KIET Campus Events"
 ```
 
 **`client/vercel.json` (SPA Routing Configuration):**

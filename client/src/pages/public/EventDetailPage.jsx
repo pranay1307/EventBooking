@@ -1,34 +1,33 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useParams, Link } from 'react-router-dom';
 import {
   Calendar,
   Clock,
   MapPin,
   Users,
-  Award,
   Phone,
-  UserCheck,
   AlertCircle,
   CheckCircle2,
-  Share2,
   ArrowLeft,
-  Star
+  Star,
+  Ticket
 } from 'lucide-react';
 import api from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { CATEGORY_FALLBACK_IMAGES, getEventBannerImage } from '../../components/events/EventCard.jsx';
 
 export const EventDetailPage = () => {
   const { id } = useParams();
   const { user, isAuthenticated } = useAuth();
-  const navigate = useNavigate();
 
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [feedbackData, setFeedbackData] = useState({ averageRating: 0, totalReviews: 0, reviews: [] });
+  const [myRegistration, setMyRegistration] = useState(null);
 
   // Registration modal state
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
@@ -39,33 +38,43 @@ export const EventDetailPage = () => {
   // Feedback submission state
   const [userRating, setUserRating] = useState(5);
   const [userComment, setUserComment] = useState('');
+  const [isAnonymous, setIsAnonymous] = useState(false);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
   const [feedbackSuccess, setFeedbackSuccess] = useState('');
+  const [feedbackError, setFeedbackError] = useState('');
+
+  const loadEventDetails = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await api.get(`/events/${id}`);
+      const evt = data.data;
+      setEvent(evt);
+
+      const promises = [api.get(`/feedback/events/${evt._id}`)];
+      if (isAuthenticated) {
+        promises.push(api.get('/registrations/my-passes'));
+      }
+
+      const results = await Promise.allSettled(promises);
+      if (results[0].status === 'fulfilled') {
+        setFeedbackData(results[0].value.data.data);
+      }
+      if (isAuthenticated && results[1]?.status === 'fulfilled') {
+        const passes = results[1].value.data?.data || [];
+        const match = passes.find((p) => p.eventId?._id === evt._id);
+        setMyRegistration(match || null);
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Event could not be found.');
+    } finally {
+      setLoading(false);
+    }
+  }, [id, isAuthenticated]);
 
   useEffect(() => {
-    const fetchEvent = async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const { data } = await api.get(`/events/${id}`);
-        setEvent(data.data);
-
-        // Fetch feedback
-        try {
-          const fbRes = await api.get(`/feedback/events/${data.data._id}`);
-          setFeedbackData(fbRes.data.data);
-        } catch (e) {
-          // Non-critical if feedback not yet created
-        }
-      } catch (err) {
-        setError(err.response?.data?.message || 'Event could not be found.');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchEvent();
-  }, [id]);
+    loadEventDetails();
+  }, [loadEventDetails]);
 
   const handleRegister = async () => {
     setRegistering(true);
@@ -73,8 +82,7 @@ export const EventDetailPage = () => {
     try {
       const { data } = await api.post(`/registrations/events/${event._id}`);
       setRegistrationSuccess(data.data?.registration);
-      // Update seat count locally
-      setEvent((prev) => ({ ...prev, registeredCount: (prev.registeredCount || 0) + 1 }));
+      await loadEventDetails();
     } catch (err) {
       setRegisterError(err.response?.data?.message || 'Failed to complete registration.');
     } finally {
@@ -86,18 +94,19 @@ export const EventDetailPage = () => {
     e.preventDefault();
     setSubmittingFeedback(true);
     setFeedbackSuccess('');
+    setFeedbackError('');
     try {
       await api.post(`/feedback/events/${event._id}`, {
         rating: userRating,
-        comment: userComment
+        comment: userComment,
+        isAnonymous
       });
-      setFeedbackSuccess('Thank you for submitting your feedback!');
+      setFeedbackSuccess('Thank you for sharing your review!');
       setUserComment('');
-      // Refresh feedback
       const fbRes = await api.get(`/feedback/events/${event._id}`);
       setFeedbackData(fbRes.data.data);
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to submit feedback.');
+      setFeedbackError(err.response?.data?.message || 'Failed to submit feedback.');
     } finally {
       setSubmittingFeedback(false);
     }
@@ -132,13 +141,15 @@ export const EventDetailPage = () => {
   const now = new Date();
 
   const isPastDeadline = now > deadline;
-  const isEventOver = now > endDate;
+  const isEventOver = now > endDate || event.status === 'COMPLETED';
   const seatsLeft = Math.max(0, (event.maxCapacity || 0) - (event.registeredCount || 0));
+  const isAlreadyRegistered = myRegistration?.status === 'REGISTERED';
+  const hasAttended = myRegistration?.status === 'ATTENDED';
+  const fallbackImg = CATEGORY_FALLBACK_IMAGES[event.category] || CATEGORY_FALLBACK_IMAGES.Seminar;
 
   return (
     <div className="min-h-screen bg-slate-50 py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Back Link */}
         <Link
           to="/events"
           className="inline-flex items-center space-x-1.5 text-xs font-semibold text-slate-600 hover:text-academic-blue mb-6"
@@ -150,14 +161,13 @@ export const EventDetailPage = () => {
         {/* Hero Card */}
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm mb-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-0">
-            {/* Banner Image */}
             <div className="lg:col-span-7 relative h-72 sm:h-96 bg-slate-100">
               <img
-                src={event.bannerUrl || 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=1200&q=80'}
+                src={getEventBannerImage(event)}
                 alt={event.title}
                 className="w-full h-full object-cover"
                 onError={(e) => {
-                  e.target.src = 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=1200&q=80';
+                  if (e.target.src !== fallbackImg) e.target.src = fallbackImg;
                 }}
               />
               <div className="absolute top-4 left-4 flex flex-wrap gap-2">
@@ -166,18 +176,31 @@ export const EventDetailPage = () => {
               </div>
             </div>
 
-            {/* Quick Registration Meta Box */}
             <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-between bg-white border-t lg:border-t-0 lg:border-l border-slate-200">
               <div>
                 <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight mb-3">
                   {event.title}
                 </h1>
 
+                {event.clubRef && (
+                  <div className="mb-4 p-3 rounded-xl bg-blue-50/70 border border-blue-200 flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] font-bold text-academic-blue uppercase tracking-wider block">
+                        Organized By
+                      </span>
+                      <span className="font-bold text-xs text-slate-900">{event.clubRef.name}</span>
+                    </div>
+                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-white text-blue-900 border border-blue-200">
+                      {event.clubRef.organizationType?.replace('_', ' ') || 'CLUB'}
+                    </span>
+                  </div>
+                )}
+
                 <div className="space-y-3 text-xs text-slate-600 mb-6">
                   <div className="flex items-start space-x-2.5">
                     <Calendar className="w-4 h-4 text-academic-blue flex-shrink-0 mt-0.5" />
                     <div>
-                      <span className="font-semibold text-slate-800 block">Date & Time</span>
+                      <span className="font-semibold text-slate-800 block">Date &amp; Time</span>
                       <span>
                         {startDate.toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
                         {' '}• {startDate.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
@@ -213,7 +236,19 @@ export const EventDetailPage = () => {
 
               {/* Action Button */}
               <div className="pt-4 border-t border-slate-100">
-                {isEventOver ? (
+                {isAlreadyRegistered ? (
+                  <Link
+                    to="/student/tickets"
+                    className="w-full inline-flex items-center justify-center space-x-2 py-2.5 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs shadow-sm transition-colors"
+                  >
+                    <Ticket className="w-4 h-4" />
+                    <span>Registered — View My QR Pass</span>
+                  </Link>
+                ) : hasAttended ? (
+                  <div className="p-3 bg-emerald-50 text-academic-success border border-emerald-200 text-xs text-center rounded-lg font-semibold">
+                    Attendance Checked In
+                  </div>
+                ) : isEventOver ? (
                   <div className="p-3 bg-slate-100 text-slate-600 text-xs text-center rounded-lg font-medium">
                     This event has concluded.
                   </div>
@@ -250,9 +285,8 @@ export const EventDetailPage = () => {
           </div>
         </div>
 
-        {/* Detailed Description & Organizer Grid */}
+        {/* Detailed Description & Reviews */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mb-12">
-          {/* Main Content Area */}
           <div className="lg:col-span-8 bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-6">
             <div>
               <h2 className="text-lg font-bold text-slate-900 border-b border-slate-100 pb-2 mb-4">
@@ -263,15 +297,13 @@ export const EventDetailPage = () => {
               </div>
             </div>
 
-            {/* Eligibility & Guidelines */}
             <div className="pt-4 border-t border-slate-100">
               <h3 className="text-sm font-bold text-slate-900 mb-2">Eligibility Criteria</h3>
               <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-200">
-                {event.eligibility || 'Open to all enrolled college students with valid student credentials.'}
+                {event.eligibility || 'Open to all enrolled students with verified campus credentials.'}
               </p>
             </div>
 
-            {/* Tags */}
             {event.tags && event.tags.length > 0 && (
               <div className="pt-4 border-t border-slate-100 flex flex-wrap gap-1.5 items-center">
                 <span className="text-xs font-semibold text-slate-500 mr-2">Tags:</span>
@@ -283,7 +315,75 @@ export const EventDetailPage = () => {
               </div>
             )}
 
-            {/* Attendee Reviews & Feedback */}
+            {/* Attendee Feedback Submission Form (visible for verified attendees) */}
+            {hasAttended && (
+              <div className="pt-6 border-t border-slate-100">
+                <h3 className="text-sm font-bold text-slate-900 mb-3">Share Your Event Feedback</h3>
+                {feedbackSuccess && (
+                  <div className="mb-3 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                    {feedbackSuccess}
+                  </div>
+                )}
+                {feedbackError && (
+                  <div className="mb-3 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-academic-error">
+                    {feedbackError}
+                  </div>
+                )}
+                <form onSubmit={handleFeedbackSubmit} className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Rating</label>
+                    <div className="flex items-center space-x-1.5">
+                      {[1, 2, 3, 4, 5].map((starVal) => (
+                        <button
+                          key={starVal}
+                          type="button"
+                          onClick={() => setUserRating(starVal)}
+                          className="p-1 focus:outline-none"
+                          aria-label={`Rate ${starVal} stars`}
+                        >
+                          <Star
+                            className={`w-5 h-5 ${
+                              starVal <= userRating ? 'fill-amber-400 text-amber-500' : 'text-slate-300'
+                            }`}
+                          />
+                        </button>
+                      ))}
+                      <span className="ml-2 text-slate-600 font-semibold">{userRating} / 5</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Review Comment</label>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      value={userComment}
+                      onChange={(e) => setUserComment(e.target.value)}
+                      placeholder="Share what you learned or how the event was organized..."
+                      className="w-full p-2.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-academic-blue"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <label className="flex items-center space-x-2 text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={isAnonymous}
+                        onChange={(e) => setIsAnonymous(e.target.checked)}
+                        className="rounded border-slate-300 text-academic-blue"
+                      />
+                      <span>Post anonymously</span>
+                    </label>
+
+                    <Button type="submit" size="sm" variant="primary" loading={submittingFeedback}>
+                      Submit Feedback
+                    </Button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {/* Attendee Reviews List */}
             <div className="pt-6 border-t border-slate-100">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-sm font-bold text-slate-900">
@@ -297,7 +397,6 @@ export const EventDetailPage = () => {
                 )}
               </div>
 
-              {/* Feedback list */}
               {feedbackData.reviews && feedbackData.reviews.length > 0 ? (
                 <div className="space-y-3">
                   {feedbackData.reviews.map((rev) => (
@@ -322,7 +421,6 @@ export const EventDetailPage = () => {
 
           {/* Sidebar Info */}
           <div className="lg:col-span-4 space-y-6">
-            {/* Faculty & Club Organizer Card */}
             <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4 text-xs">
               <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">
                 Event Coordination
@@ -338,9 +436,9 @@ export const EventDetailPage = () => {
               </div>
 
               <div className="pt-3 border-t border-slate-100">
-                <span className="text-slate-500 block mb-0.5">Organizing Club / Department</span>
+                <span className="text-slate-500 block mb-0.5">Organizing Department / Club</span>
                 <span className="font-bold text-slate-900 block">{event.department}</span>
-                <span className="text-slate-600 block mt-0.5">Student Lead: {event.organizerRef?.fullName}</span>
+                <span className="text-slate-600 block mt-0.5">Lead: {event.organizerRef?.fullName}</span>
               </div>
 
               <div className="pt-3 border-t border-slate-100">
@@ -411,12 +509,14 @@ export const EventDetailPage = () => {
             <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-1">
               <div><strong>Name:</strong> {user?.fullName}</div>
               <div><strong>Email:</strong> {user?.email}</div>
-              <div><strong>Roll No:</strong> {user?.universityRollNo || 'N/A'}</div>
+              <div><strong>Roll No:</strong> {user?.universityRollNo || 'Missing (Complete in Profile)'}</div>
             </div>
 
-            <p className="text-[11px] text-slate-500">
-              By confirming, you agree to adhere to campus event guidelines and present your digital pass at the venue entrance.
-            </p>
+            {user?.role === 'Student' && !user?.universityRollNo && (
+              <div className="p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg">
+                Please <Link to="/student/profile" className="underline font-bold">complete your University Roll Number</Link> in Profile Settings before registering.
+              </div>
+            )}
 
             <div className="pt-3 flex justify-end space-x-2">
               <button
@@ -425,11 +525,7 @@ export const EventDetailPage = () => {
               >
                 Cancel
               </button>
-              <Button
-                variant="primary"
-                onClick={handleRegister}
-                loading={registering}
-              >
+              <Button variant="primary" onClick={handleRegister} loading={registering}>
                 Confirm Registration
               </Button>
             </div>

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Users, Search, Download, ArrowLeft, CheckCircle2, Clock } from 'lucide-react';
+import { Users, Search, Download, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';
@@ -10,41 +10,67 @@ export const EventRosterPage = () => {
   const { id } = useParams();
   const [event, setEvent] = useState(null);
   const [roster, setRoster] = useState([]);
+  const [summary, setSummary] = useState({ totalActiveRegistrations: 0, totalAttended: 0 });
+  const [pagination, setPagination] = useState({ currentPage: 1, totalPages: 1, totalItems: 0 });
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [page, setPage] = useState(1);
+
+  const fetchRoster = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      params.append('status', statusFilter);
+      if (search.trim()) params.append('search', search.trim());
+      params.append('page', page);
+      params.append('limit', 20);
+
+      const [eventRes, rosterRes] = await Promise.all([
+        api.get(`/events/${id}`),
+        api.get(`/registrations/events/${id}/roster?${params.toString()}`)
+      ]);
+      setEvent(eventRes.data?.data);
+      setRoster(rosterRes.data?.data || []);
+      setSummary(rosterRes.data?.summary || { totalActiveRegistrations: 0, totalAttended: 0 });
+      setPagination(rosterRes.data?.pagination || { currentPage: 1, totalPages: 1, totalItems: 0 });
+    } catch (err) {
+      console.error('Failed to load roster:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [id, statusFilter, search, page]);
 
   useEffect(() => {
-    const fetchRoster = async () => {
-      setLoading(true);
-      try {
-        const [eventRes, rosterRes] = await Promise.all([
-          api.get(`/events/${id}`),
-          api.get(`/registrations/events/${id}/roster?status=${statusFilter}&search=${search}`)
-        ]);
-        setEvent(eventRes.data?.data);
-        setRoster(rosterRes.data?.data || []);
-      } catch (err) {
-        console.error('Failed to load roster:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     fetchRoster();
-  }, [id, statusFilter, search]);
+  }, [fetchRoster]);
 
-  const handleExportCSV = () => {
-    const csvUrl = `${api.defaults.baseURL}/registrations/events/${id}/export-csv`;
-    window.open(csvUrl, '_blank');
+  const handleExportCSV = async () => {
+    setExporting(true);
+    try {
+      const response = await api.get(`/registrations/events/${id}/export-csv`, {
+        responseType: 'blob'
+      });
+      const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      const safeTitle = (event?.title || 'Event').replace(/[^a-zA-Z0-9_-]/g, '_');
+      link.setAttribute('download', `${safeTitle}_Attendees.csv`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Unable to export attendee CSV.');
+    } finally {
+      setExporting(false);
+    }
   };
-
-  const totalRegistered = roster.length;
-  const totalAttended = roster.filter((r) => r.status === 'ATTENDED').length;
 
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-6">
-      {/* Header Breadcrumb */}
       <div>
         <Link
           to="/organizer/events"
@@ -59,16 +85,11 @@ export const EventRosterPage = () => {
               Attendee Roster: {event?.title || 'Loading...'}
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              {totalAttended} of {totalRegistered} attendees verified • Capacity: {event?.maxCapacity}
+              {summary.totalAttended} of {summary.totalActiveRegistrations} attendees verified • Capacity: {event?.maxCapacity}
             </p>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            icon={Download}
-            onClick={handleExportCSV}
-          >
+          <Button variant="outline" size="sm" icon={Download} loading={exporting} onClick={handleExportCSV}>
             Export Attendee CSV
           </Button>
         </div>
@@ -82,16 +103,22 @@ export const EventRosterPage = () => {
             type="text"
             placeholder="Search by student name, roll no, or ticket..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-academic-blue text-xs"
           />
         </div>
 
         <div className="flex space-x-1.5 w-full sm:w-auto">
-          {['ALL', 'REGISTERED', 'ATTENDED'].map((st) => (
+          {['ALL', 'REGISTERED', 'ATTENDED', 'CANCELLED'].map((st) => (
             <button
               key={st}
-              onClick={() => setStatusFilter(st)}
+              onClick={() => {
+                setStatusFilter(st);
+                setPage(1);
+              }}
               className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
                 statusFilter === st
                   ? 'bg-academic-navy text-white'
@@ -128,10 +155,16 @@ export const EventRosterPage = () => {
                     <td className="px-5 py-3.5 font-mono font-bold text-slate-900">{r.ticketNumber}</td>
                     <td className="px-5 py-3.5 font-semibold text-slate-900">{r.studentId?.fullName}</td>
                     <td className="px-5 py-3.5 font-mono">{r.studentId?.universityRollNo || 'N/A'}</td>
-                    <td className="px-5 py-3.5">{r.studentId?.department} (Year {r.studentId?.year || 1})</td>
+                    <td className="px-5 py-3.5">
+                      {r.studentId?.department} (Yr {r.studentId?.year || '-'} {r.studentId?.section || ''})
+                    </td>
                     <td className="px-5 py-3.5">{r.studentId?.phoneNumber}</td>
                     <td className="px-5 py-3.5">
-                      <Badge variant={r.status === 'ATTENDED' ? 'success' : 'warning'}>
+                      <Badge
+                        variant={
+                          r.status === 'ATTENDED' ? 'success' : r.status === 'CANCELLED' ? 'danger' : 'warning'
+                        }
+                      >
                         {r.status}
                       </Badge>
                     </td>
@@ -143,12 +176,40 @@ export const EventRosterPage = () => {
               </tbody>
             </table>
           </div>
+
+          {pagination.totalPages > 1 && (
+            <div className="p-4 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+              <span>
+                Page {pagination.currentPage} of {pagination.totalPages} ({pagination.totalItems} matching records)
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  icon={ChevronLeft}
+                  disabled={pagination.currentPage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Prev
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  icon={ChevronRight}
+                  disabled={pagination.currentPage >= pagination.totalPages}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <EmptyState
           icon={Users}
           title="No attendees found"
-          description="No students have registered matching this query."
+          description="No registrations match this search or status filter."
         />
       )}
     </div>

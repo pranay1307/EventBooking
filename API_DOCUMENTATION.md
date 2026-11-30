@@ -1,10 +1,10 @@
-# REST API Documentation & Specification
-## EventNext — Campus Event Management Platform for KIET Group of Institutions
+﻿# REST API Documentation & Specification
+## EventNest — Campus Event Management Platform for KIET Group of Institutions
 
 **Document Version:** 1.1.0  
 **Authors:** Senior Software Architect & Security Engineer  
 **API Specification Standard:** RESTful JSON API  
-**Base URL:** `https://eventnext.kiet.edu/api/v1` (Local: `http://localhost:5000/api/v1`)  
+**Base URL:** `https://EventNest.kiet.edu/api/v1` (Local: `http://localhost:5000/api/v1`)  
 **Status:** Under Review (Awaiting Stakeholder Sign-Off)
 
 ---
@@ -72,19 +72,22 @@
 {
   "fullName": "Pranav Sharma",
   "email": "pranav.210029@kiet.edu",
-  "password": "SecurePassword123!",
   "universityRollNo": "2100290100045",
   "department": "CSE",
   "year": 3,
   "section": "A",
-  "phoneNumber": "9876543210"
+  "phoneNumber": "9876543210",
+  "password": "SecurePassword123!",
+  "confirmPassword": "SecurePassword123!"
 }
 ```
 - **Response `201 Created`:**
 ```json
 {
   "success": true,
-  "message": "Registration successful. A verification token has been sent to your email.",
+  "emailDelivered": true,
+  "requiresVerification": true,
+  "message": "Registration successful! Please enter the 6-digit verification code sent to your email.",
   "data": {
     "user": {
       "id": "65b9e1234567890abcdef101",
@@ -98,24 +101,24 @@
 }
 ```
 
-### 2.2 Verify College Email
+### 2.2 Verify College Email (6-Digit OTP)
 - **Method & Route:** `POST /api/v1/auth/verify-email`
-- **Access Level:** Public
-- **Request Body:** `{ "token": "4a7f8b9c...64charHexToken" }`
+- **Access Level:** Public (IP + Account Rate Limited)
+- **Request Body:** `{ "email": "pranav.210029@kiet.edu", "otp": "482910" }`
 - **Response `200 OK`:**
 ```json
 {
   "success": true,
-  "message": "Email ownership confirmed successfully. You can now register for campus events.",
-  "data": { "isEmailVerified": true }
+  "message": "Email verified successfully! You can now sign in to your EventNest account.",
+  "data": { "isEmailVerified": true, "email": "pranav.210029@kiet.edu" }
 }
 ```
 
-### 2.3 Resend Verification Email
+### 2.3 Resend Verification OTP
 - **Method & Route:** `POST /api/v1/auth/resend-verification`
-- **Access Level:** Public
+- **Access Level:** Public (60s Cooldown + Hourly Account Cap)
 - **Request Body:** `{ "email": "pranav.210029@kiet.edu" }`
-- **Response `200 OK`:** `{ "success": true, "message": "Verification link sent." }`
+- **Response `200 OK`:** `{ "success": true, "emailDelivered": true, "cooldownSeconds": 60, "message": "A new 6-digit verification code has been sent to your email." }`
 
 ### 2.4 User Login
 - **Method & Route:** `POST /api/v1/auth/login`
@@ -168,8 +171,8 @@
 
 ### 2.7 Logout (Session Revocation)
 - **Method & Route:** `POST /api/v1/auth/logout`
-- **Access Level:** Authenticated
-- **Behavior:** Wipes `user.refreshTokenHash = null` in DB and clears `refreshToken` cookie.
+- **Access Level:** Public/Authenticated
+- **Behavior:** Marks the matching `Session` document `isRevoked: true` in MongoDB and clears the `refreshToken` cookie (immediately invalidating both refresh and `sid`-bound access tokens).
 - **Response `200 OK`:** `{ "success": true, "message": "Logged out successfully" }`
 
 ### 2.8 Change Password

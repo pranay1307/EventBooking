@@ -1,55 +1,60 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PlusCircle, Calendar, AlertCircle, CheckCircle2, MapPin } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import api from '../../services/api.js';
+import { useCampusConfig } from '../../context/ConfigContext.jsx';
 import { Button } from '../../components/common/Button.jsx';
+import { ImageUpload } from '../../components/common/ImageUpload.jsx';
 
 export const CreateEventPage = () => {
   const navigate = useNavigate();
+  const { campusConfig } = useCampusConfig();
   const [venues, setVenues] = useState([]);
   const [loadingVenues, setLoadingVenues] = useState(true);
 
   const [formData, setFormData] = useState({
     title: '',
     description: '',
-    category: 'Technical',
-    department: 'CSE',
+    category: '',
+    department: '',
+    clubId: '',
     venueId: '',
-    bannerUrl: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=1200&q=80',
+    bannerUrl: '',
     startDate: '',
     endDate: '',
     registrationDeadline: '',
-    maxCapacity: 100,
-    tags: 'Hackathon, Coding, AI',
-    eligibility: 'Open to all enrolled KIET students',
+    maxCapacity: '',
+    tags: '',
+    eligibility: '',
     facultyCoordinatorName: '',
-    facultyCoordinatorPhone: '',
-    isDraft: false
+    facultyCoordinatorPhone: ''
   });
 
+  const [userClubs, setUserClubs] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [venueConflict, setVenueConflict] = useState(null);
 
   useEffect(() => {
-    const fetchVenues = async () => {
+    const fetchPrerequisites = async () => {
       try {
-        const { data } = await api.get('/venues');
-        setVenues(data.data || []);
-        if (data.data?.length > 0) {
-          setFormData((prev) => ({ ...prev, venueId: data.data[0]._id }));
-        }
+        const [venuesRes, clubsRes] = await Promise.all([
+          api.get('/venues'),
+          api.get('/clubs/my').catch(() => ({ data: { data: [] } }))
+        ]);
+        const operational = (venuesRes.data?.data || []).filter((v) => v.isAvailable !== false);
+        setVenues(operational);
+        setUserClubs(clubsRes.data?.data || []);
       } catch (err) {
-        console.error('Failed to load venues:', err);
+        setError(err.response?.data?.message || 'Failed to load campus venues.');
       } finally {
         setLoadingVenues(false);
       }
     };
 
-    fetchVenues();
+    fetchPrerequisites();
   }, []);
 
-  // Interval Overlap Check whenever Venue or Dates change
   useEffect(() => {
     const checkConflict = async () => {
       if (!formData.venueId || !formData.startDate || !formData.endDate) {
@@ -70,12 +75,12 @@ export const CreateEventPage = () => {
         } else {
           setVenueConflict(null);
         }
-      } catch (err) {
-        // Non-blocking
+      } catch {
+        // Non-blocking conflict check
       }
     };
 
-    const debounceTimer = setTimeout(checkConflict, 400);
+    const debounceTimer = setTimeout(checkConflict, 350);
     return () => clearTimeout(debounceTimer);
   }, [formData.venueId, formData.startDate, formData.endDate]);
 
@@ -84,25 +89,48 @@ export const CreateEventPage = () => {
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
+  const selectedVenue = venues.find((v) => v._id === formData.venueId);
+
   const handleSubmit = async (isDraftMode = false) => {
     setError('');
+
+    if (!formData.title.trim() || !formData.description.trim() || !formData.category || !formData.department || !formData.venueId) {
+      setError('Please complete Title, Description, Category, Department, and Venue.');
+      return;
+    }
+
+    if (selectedVenue && formData.maxCapacity && Number(formData.maxCapacity) > selectedVenue.capacity) {
+      setError(`Max capacity (${formData.maxCapacity}) cannot exceed ${selectedVenue.name} capacity (${selectedVenue.capacity}).`);
+      return;
+    }
+
     setSubmitting(true);
 
     try {
       const payload = {
         ...formData,
-        tags: formData.tags.split(',').map((t) => t.trim()).filter(Boolean),
+        title: formData.title.trim(),
+        description: formData.description.trim(),
+        bannerUrl: formData.bannerUrl.trim(),
+        maxCapacity: formData.maxCapacity ? Number(formData.maxCapacity) : undefined,
+        tags: formData.tags
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
         isDraft: isDraftMode
       };
 
       await api.post('/events', payload);
       navigate('/organizer/events');
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to submit proposal.');
+      setError(err.response?.data?.message || 'Failed to save proposal.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const categoryOptions = campusConfig.eventCategories || ['Technical', 'Hackathon', 'Cultural', 'Sports', 'Workshop', 'Seminar'];
+  const departmentOptions = (campusConfig.departments || []).filter((d) => d !== 'Administration');
 
   return (
     <div className="p-6 sm:p-8 max-w-4xl mx-auto space-y-6">
@@ -124,16 +152,21 @@ export const CreateEventPage = () => {
         <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-academic-warning text-xs flex items-start space-x-2.5">
           <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
           <div>
-            <strong>Venue Scheduling Collision Alert:</strong> This venue is already booked for "
-            {venueConflict.title}" between{' '}
+            <strong>Venue Scheduling Collision Alert:</strong> This venue is already booked for &ldquo;
+            {venueConflict.title}&rdquo; between{' '}
             {new Date(venueConflict.startDate).toLocaleTimeString()} and{' '}
-            {new Date(venueConflict.endDate).toLocaleTimeString()}. Please select another time slot or hall.
+            {new Date(venueConflict.endDate).toLocaleTimeString()}.
           </div>
         </div>
       )}
 
-      <form onSubmit={(e) => { e.preventDefault(); handleSubmit(false); }} className="space-y-6 bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm text-xs">
-        {/* Section 1: Event Identity */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSubmit(false);
+        }}
+        className="space-y-6 bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm text-xs"
+      >
         <div>
           <h2 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100 mb-4">
             1. Basic Information
@@ -148,35 +181,56 @@ export const CreateEventPage = () => {
                 required
                 value={formData.title}
                 onChange={handleChange}
-                placeholder="e.g. InnoHacks 2026: Annual 24h Hackathon"
+                placeholder="e.g. Annual Tech Symposium 2026"
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-academic-blue"
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div>
+                <label className="block text-slate-700 font-semibold mb-1">Organizing Club / Society</label>
+                <select
+                  name="clubId"
+                  value={formData.clubId}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value="">Independent Campus Event</option>
+                  {userClubs.map((uc) => (
+                    <option key={uc.club._id} value={uc.club._id}>
+                      {uc.club.name} ({uc.role?.replace('_', ' ') || 'Member'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label className="block text-slate-700 font-semibold mb-1">Category *</label>
                 <select
                   name="category"
+                  required
                   value={formData.category}
                   onChange={handleChange}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
                 >
-                  {['Technical', 'Hackathon', 'Cultural', 'Sports', 'Workshop', 'Seminar'].map((c) => (
+                  <option value="">Select Category</option>
+                  {categoryOptions.map((c) => (
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Department / Society *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Department / Body *</label>
                 <select
                   name="department"
+                  required
                   value={formData.department}
                   onChange={handleChange}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
                 >
-                  {['CSE', 'CS', 'IT', 'CSIT', 'ECE', 'EN', 'ME', 'CE', 'Pharmacy', 'MCA', 'MBA'].map((d) => (
+                  <option value="">Select Department</option>
+                  {departmentOptions.map((d) => (
                     <option key={d} value={d}>{d}</option>
                   ))}
                 </select>
@@ -184,10 +238,11 @@ export const CreateEventPage = () => {
             </div>
 
             <div>
-              <label className="block text-slate-700 font-semibold mb-1">Detailed Description *</label>
+              <label className="block text-slate-700 font-semibold mb-1">Detailed Description (Min 30 characters) *</label>
               <textarea
                 name="description"
                 required
+                minLength={30}
                 rows={4}
                 value={formData.description}
                 onChange={handleChange}
@@ -196,24 +251,22 @@ export const CreateEventPage = () => {
               />
             </div>
 
-            <div>
-              <label className="block text-slate-700 font-semibold mb-1">Poster Image URL</label>
-              <input
-                type="url"
-                name="bannerUrl"
+            <div className="sm:col-span-2">
+              <ImageUpload
+                label="Event Poster / Cover Image (Optional)"
                 value={formData.bannerUrl}
-                onChange={handleChange}
-                placeholder="https://images.unsplash.com/..."
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
+                onChange={(url) => setFormData((prev) => ({ ...prev, bannerUrl: url }))}
+                type="poster"
+                maxSizeMB={5}
+                helperText="Leave blank to use default category campus banner. Images are stored securely on Cloudinary CDN."
               />
             </div>
           </div>
         </div>
 
-        {/* Section 2: Scheduling & Venue */}
         <div>
           <h2 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100 mb-4">
-            2. Campus Venue & Schedule
+            2. Campus Venue &amp; Schedule
           </h2>
 
           <div className="space-y-3.5">
@@ -221,10 +274,13 @@ export const CreateEventPage = () => {
               <label className="block text-slate-700 font-semibold mb-1">Campus Venue *</label>
               <select
                 name="venueId"
+                required
+                disabled={loadingVenues}
                 value={formData.venueId}
                 onChange={handleChange}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
               >
+                <option value="">{loadingVenues ? 'Loading venues...' : 'Select Campus Venue'}</option>
                 {venues.map((v) => (
                   <option key={v._id} value={v._id}>
                     {v.name} ({v.block}) — Capacity: {v.capacity}
@@ -235,7 +291,7 @@ export const CreateEventPage = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Start Date & Time *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Start Date &amp; Time *</label>
                 <input
                   type="datetime-local"
                   name="startDate"
@@ -247,7 +303,7 @@ export const CreateEventPage = () => {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">End Date & Time *</label>
+                <label className="block text-slate-700 font-semibold mb-1">End Date &amp; Time *</label>
                 <input
                   type="datetime-local"
                   name="endDate"
@@ -273,14 +329,18 @@ export const CreateEventPage = () => {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Max Participant Capacity *</label>
+                <label className="block text-slate-700 font-semibold mb-1">
+                  Max Participant Capacity * {selectedVenue ? `(Max ${selectedVenue.capacity})` : ''}
+                </label>
                 <input
                   type="number"
                   name="maxCapacity"
                   required
                   min={1}
+                  max={selectedVenue?.capacity || 5000}
                   value={formData.maxCapacity}
                   onChange={handleChange}
+                  placeholder="Enter seat count"
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
                 />
               </div>
@@ -288,10 +348,9 @@ export const CreateEventPage = () => {
           </div>
         </div>
 
-        {/* Section 3: Faculty Coordination */}
         <div>
           <h2 className="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100 mb-4">
-            3. Faculty Coordination & Criteria
+            3. Faculty Coordination &amp; Criteria
           </h2>
 
           <div className="space-y-3.5">
@@ -317,7 +376,7 @@ export const CreateEventPage = () => {
                   required
                   value={formData.facultyCoordinatorPhone}
                   onChange={handleChange}
-                  placeholder="98XXXXXXXX"
+                  placeholder="10-digit contact number"
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
                 />
               </div>
@@ -330,7 +389,7 @@ export const CreateEventPage = () => {
                 name="eligibility"
                 value={formData.eligibility}
                 onChange={handleChange}
-                placeholder="e.g. Open to all students, or restricted to B.Tech 3rd/4th year"
+                placeholder="Open to all enrolled students"
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
               />
             </div>
@@ -342,14 +401,13 @@ export const CreateEventPage = () => {
                 name="tags"
                 value={formData.tags}
                 onChange={handleChange}
-                placeholder="Hackathon, WebDev, Competitive Coding"
+                placeholder="Hackathon, Coding, Robotics"
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
               />
             </div>
           </div>
         </div>
 
-        {/* Submit Actions */}
         <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row justify-end items-center gap-3">
           <button
             type="button"
@@ -360,12 +418,7 @@ export const CreateEventPage = () => {
             Save as Draft
           </button>
 
-          <Button
-            type="submit"
-            variant="primary"
-            loading={submitting}
-            className="w-full sm:w-auto"
-          >
+          <Button type="submit" variant="primary" loading={submitting} className="w-full sm:w-auto">
             Submit Proposal for Approval
           </Button>
         </div>
