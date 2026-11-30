@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import { config } from './config/environment.js';
 import { apiLimiter } from './middlewares/rateLimiter.js';
 import { errorHandler } from './middlewares/errorMiddleware.js';
+import { verifyCsrfHeader } from './middlewares/csrfMiddleware.js';
 import routes from './routes/index.js';
 
 const app = express();
@@ -12,12 +13,12 @@ const app = express();
 // Security HTTP headers
 app.use(helmet());
 
-// Cross-Origin Resource Sharing
+// Cross-Origin Resource Sharing with explicit origin allowlist
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, or same-origin rewrites)
-      if (!origin || origin === config.clientUrl || origin.endsWith('.vercel.app')) {
+      // Allow requests with no origin (such as same-origin proxy, mobile apps, or curl in tests)
+      if (!origin || config.corsAllowedOrigins.includes(origin) || origin === config.clientUrl) {
         callback(null, true);
       } else {
         callback(new Error('Blocked by CORS policy'));
@@ -33,6 +34,9 @@ app.use(
 app.use(express.json({ limit: '15kb' }));
 app.use(express.urlencoded({ extended: true, limit: '15kb' }));
 app.use(cookieParser());
+
+// CSRF Header Verification on state-changing API endpoints
+app.use('/api/v1', verifyCsrfHeader);
 
 // Global Rate Limiting
 app.use('/api/v1', apiLimiter);

@@ -1,0 +1,29 @@
+import express from 'express';
+import {
+  getProposals,
+  reviewProposal,
+  getUsers,
+  updateUserRole,
+  toggleUserStatus,
+  getAnalyticsOverview,
+  getAuditLogs
+} from '../controllers/adminController.js';
+import { verifyToken, authorizeRoles } from '../middlewares/authMiddleware.js';
+import { ROLES } from '../config/constants.js';
+
+const router = express.Router();
+
+// All admin routes require Admin role
+router.use(verifyToken, authorizeRoles(ROLES.ADMIN));
+
+router.get('/proposals', getProposals);
+router.patch('/proposals/:id/review', reviewProposal);
+
+router.get('/users', getUsers);
+router.patch('/users/:id/role', updateUserRole);
+router.patch('/users/:id/status', toggleUserStatus);
+
+router.get('/analytics/overview', getAnalyticsOverview);
+router.get('/audit-logs', getAuditLogs);
+
+export default router;

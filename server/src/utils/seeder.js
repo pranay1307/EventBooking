@@ -7,7 +7,7 @@ import { ROLES } from '../config/constants.js';
 const seedAdminAndVenues = async () => {
   try {
     console.log('[Seeder] Connecting to MongoDB...');
-    await mongoose.connect(config.mongoUri);
+    await mongoose.connect(config.mongoUri, { dbName: 'eventnext' });
     console.log('[Seeder] Connected successfully.');
 
     // 1. Seed or Verify Super Admin

@@ -1,23 +1,42 @@
 import crypto from 'crypto';
 import { User } from '../models/User.js';
 import { ROLES } from '../config/constants.js';
+import { config } from '../config/environment.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 import {
   generateAccessToken,
   generateRefreshToken,
   hashToken,
+  createSession,
   rotateRefreshToken,
+  revokeSession,
+  revokeAllUserSessions,
   setRefreshTokenCookie,
   clearRefreshTokenCookie
 } from '../services/authService.js';
-import { sendVerificationEmail } from '../services/emailService.js';
+import { sendVerificationEmail, sendPasswordResetEmail } from '../services/emailService.js';
 
 export const register = catchAsync(async (req, res, next) => {
   const { fullName, email, password, universityRollNo, department, year, section, phoneNumber } = req.body;
 
   if (!fullName || !email || !password || !department || !phoneNumber) {
     return next(new AppError('Please provide all required fields.', 400));
+  }
+
+  // Validate allowed email domains (e.g. kiet.edu, gmail.com)
+  const emailDomain = email.split('@')[1]?.toLowerCase();
+  const isAllowedDomain = config.campus.allowedEmailDomains.some(
+    allowed => emailDomain === allowed || emailDomain?.endsWith(`.${allowed}`)
+  );
+
+  if (!isAllowedDomain) {
+    return next(
+      new AppError(
+        `Email domain "@${emailDomain}" is not permitted. Please use an official campus email (allowed: ${config.campus.allowedEmailDomains.join(', ')}).`,
+        400
+      )
+    );
   }
 
   const existing = await User.findOne({ email: email.toLowerCase() });
@@ -33,7 +52,7 @@ export const register = catchAsync(async (req, res, next) => {
     fullName,
     email: email.toLowerCase(),
     password,
-    role: ROLES.STUDENT, // Privilege Escalation Defense: Server forces Student role
+    role: ROLES.STUDENT, // Strictly forced to Student (Anti-Privilege Escalation)
     universityRollNo,
     department,
     year,
@@ -41,7 +60,7 @@ export const register = catchAsync(async (req, res, next) => {
     phoneNumber,
     isEmailVerified: false,
     emailVerificationToken: hashedVerificationToken,
-    emailVerificationExpires: Date.now() + 24 * 60 * 60 * 1000
+    emailVerificationExpires: Date.now() + 24 * 60 * 60 * 1000 // 24 hours
   });
 
   await sendVerificationEmail(newUser.email, rawVerificationToken);
@@ -120,20 +139,20 @@ export const login = catchAsync(async (req, res, next) => {
     return next(new AppError('Please provide email and password.', 400));
   }
 
-  const user = await User.findOne({ email: email.toLowerCase() }).select('+password +refreshTokenHash');
+  const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
   if (!user || !(await user.comparePassword(password))) {
     return next(new AppError('Invalid email or password.', 401));
   }
 
   if (!user.isActive) {
-    return next(new AppError('Your account has been deactivated. Please contact admin.', 401));
+    return next(new AppError('Your account has been deactivated. Please contact an administrator.', 401));
   }
 
   const accessToken = generateAccessToken(user);
   const rawRefreshToken = generateRefreshToken();
 
-  user.refreshTokenHash = hashToken(rawRefreshToken);
-  await user.save();
+  // Create dedicated persistent session record
+  await createSession(user._id, rawRefreshToken, req);
 
   setRefreshTokenCookie(res, rawRefreshToken);
 
@@ -156,7 +175,7 @@ export const login = catchAsync(async (req, res, next) => {
 
 export const refreshToken = catchAsync(async (req, res, next) => {
   const oldRawToken = req.cookies.refreshToken;
-  const { accessToken, refreshToken: newRawToken, user } = await rotateRefreshToken(oldRawToken);
+  const { accessToken, refreshToken: newRawToken, user } = await rotateRefreshToken(oldRawToken, req);
 
   setRefreshTokenCookie(res, newRawToken);
 
@@ -180,8 +199,7 @@ export const refreshToken = catchAsync(async (req, res, next) => {
 export const logout = catchAsync(async (req, res, next) => {
   const rawToken = req.cookies.refreshToken;
   if (rawToken) {
-    const hashed = hashToken(rawToken);
-    await User.findOneAndUpdate({ refreshTokenHash: hashed }, { $unset: { refreshTokenHash: 1 } });
+    await revokeSession(rawToken);
   }
 
   clearRefreshTokenCookie(res);
@@ -202,6 +220,10 @@ export const getMe = catchAsync(async (req, res) => {
         email: req.user.email,
         role: req.user.role,
         department: req.user.department,
+        universityRollNo: req.user.universityRollNo,
+        year: req.user.year,
+        section: req.user.section,
+        phoneNumber: req.user.phoneNumber,
         isEmailVerified: req.user.isEmailVerified
       }
     }
@@ -218,19 +240,85 @@ export const changePassword = catchAsync(async (req, res, next) => {
     return next(new AppError('New password must be at least 8 characters.', 400));
   }
 
-  const user = await User.findById(req.user._id).select('+password +refreshTokenHash');
+  const user = await User.findById(req.user._id).select('+password');
   if (!(await user.comparePassword(currentPassword))) {
     return next(new AppError('Current password is incorrect.', 400));
   }
 
   user.password = newPassword;
-  user.refreshTokenHash = undefined; // Invalidate all active sessions
   await user.save();
+
+  // Invalidate all active sessions across all devices
+  await revokeAllUserSessions(user._id);
 
   clearRefreshTokenCookie(res);
 
   res.status(200).json({
     success: true,
     message: 'Password changed successfully. Please log in again.'
+  });
+});
+
+export const forgotPassword = catchAsync(async (req, res, next) => {
+  const { email } = req.body;
+  if (!email) {
+    return next(new AppError('Please provide your registered email address.', 400));
+  }
+
+  const user = await User.findOne({ email: email.toLowerCase() });
+
+  // Generic response even if email not found to prevent user enumeration
+  if (!user) {
+    return res.status(200).json({
+      success: true,
+      message: 'If an account exists with that email, a password reset link has been dispatched.'
+    });
+  }
+
+  const resetToken = crypto.randomBytes(32).toString('hex');
+  user.passwordResetToken = hashToken(resetToken);
+  user.passwordResetExpires = Date.now() + 60 * 60 * 1000; // 1 hour
+  await user.save();
+
+  await sendPasswordResetEmail(user.email, resetToken);
+
+  res.status(200).json({
+    success: true,
+    message: 'If an account exists with that email, a password reset link has been dispatched.'
+  });
+});
+
+export const resetPassword = catchAsync(async (req, res, next) => {
+  const { token, newPassword } = req.body;
+  if (!token || !newPassword) {
+    return next(new AppError('Token and new password are required.', 400));
+  }
+
+  if (newPassword.length < 8) {
+    return next(new AppError('New password must be at least 8 characters.', 400));
+  }
+
+  const hashedToken = hashToken(token);
+  const user = await User.findOne({
+    passwordResetToken: hashedToken,
+    passwordResetExpires: { $gt: Date.now() }
+  });
+
+  if (!user) {
+    return next(new AppError('Password reset link is invalid or has expired.', 400));
+  }
+
+  user.password = newPassword;
+  user.passwordResetToken = undefined;
+  user.passwordResetExpires = undefined;
+  await user.save();
+
+  // Terminate all sessions
+  await revokeAllUserSessions(user._id);
+  clearRefreshTokenCookie(res);
+
+  res.status(200).json({
+    success: true,
+    message: 'Password reset successful. You may now log in with your new credentials.'
   });
 });

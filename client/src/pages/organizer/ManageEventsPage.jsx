@@ -1,0 +1,310 @@
+import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Calendar,
+  PlusCircle,
+  AlertCircle,
+  CheckCircle2,
+  Users,
+  QrCode,
+  FileSpreadsheet,
+  Send,
+  Trash2,
+  BarChart2
+} from 'lucide-react';
+import api from '../../services/api.js';
+import { Badge } from '../../components/common/Badge.jsx';
+import { EmptyState } from '../../components/common/EmptyState.jsx';
+import { Modal } from '../../components/common/Modal.jsx';
+
+export const ManageEventsPage = () => {
+  const [events, setEvents] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [actionLoading, setActionLoading] = useState(false);
+
+  // Announcement modal
+  const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
+  const [selectedEvent, setSelectedEvent] = useState(null);
+  const [announcementData, setAnnouncementData] = useState({ title: '', message: '' });
+
+  const fetchEvents = async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get('/events/my-events');
+      setEvents(data.data || []);
+    } catch (err) {
+      console.error('Failed to load events:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchEvents();
+  }, []);
+
+  const handleSubmitDraft = async (eventId) => {
+    if (!window.confirm('Submit this draft proposal for College Admin review?')) return;
+    setActionLoading(true);
+    try {
+      await api.patch(`/events/${eventId}/submit`);
+      await fetchEvents();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to submit draft.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleCancelEvent = async (eventId) => {
+    if (!window.confirm('Are you sure you want to cancel this event? Registered attendees will be notified.')) return;
+    setActionLoading(true);
+    try {
+      await api.delete(`/events/${eventId}`);
+      await fetchEvents();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to cancel event.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleSendAnnouncement = async (e) => {
+    e.preventDefault();
+    if (!selectedEvent) return;
+    setActionLoading(true);
+    try {
+      await api.post(`/events/${selectedEvent._id}/announcements`, announcementData);
+      alert('Announcement broadcasted successfully to all registered students.');
+      setAnnouncementModalOpen(false);
+      setAnnouncementData({ title: '', message: '' });
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to broadcast announcement.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  return (
+    <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-6">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-slate-200">
+        <div>
+          <h1 className="text-2xl font-black text-slate-900 tracking-tight">Manage Campus Events</h1>
+          <p className="text-xs text-slate-500 mt-1">
+            Track approval statuses, view attendee rosters, scan tickets, and broadcast announcements.
+          </p>
+        </div>
+
+        <Link
+          to="/organizer/events/new"
+          className="px-4 py-2 bg-academic-navy hover:bg-slate-800 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors inline-flex items-center space-x-1.5"
+        >
+          <PlusCircle className="w-4 h-4" />
+          <span>New Proposal</span>
+        </Link>
+      </div>
+
+      {loading ? (
+        <div className="py-16 text-center text-xs text-slate-500">Loading events...</div>
+      ) : events.length > 0 ? (
+        <div className="space-y-4">
+          {events.map((evt) => {
+            const isDraft = evt.status === 'DRAFT';
+            const isPending = evt.status === 'PENDING_APPROVAL';
+            const isApproved = evt.status === 'APPROVED' || evt.status === 'ONGOING';
+            const isRejected = evt.status === 'REJECTED';
+
+            return (
+              <div
+                key={evt._id}
+                className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4"
+              >
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 pb-3 border-b border-slate-100">
+                  <div>
+                    <div className="flex items-center space-x-2 mb-1">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        {evt.category} • {evt.department}
+                      </span>
+                      <Badge
+                        variant={
+                          isApproved ? 'success' : isPending ? 'warning' : isRejected ? 'danger' : 'default'
+                        }
+                      >
+                        {evt.status}
+                      </Badge>
+                    </div>
+                    <h2 className="text-base font-bold text-slate-900">{evt.title}</h2>
+                  </div>
+
+                  <div className="text-xs text-slate-500">
+                    {new Date(evt.startDate).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })} • {evt.venueRef?.name}
+                  </div>
+                </div>
+
+                {/* Rejection remarks warning */}
+                {isRejected && evt.rejectionRemarks && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-academic-error">
+                    <strong>Admin Feedback:</strong> {evt.rejectionRemarks}
+                  </div>
+                )}
+
+                {/* Event stats preview */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-100">
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Venue Capacity</span>
+                    <span className="font-semibold text-slate-800">{evt.maxCapacity} Seats</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Registered Count</span>
+                    <span className="font-semibold text-slate-800">{evt.registeredCount || 0} Students</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Faculty Lead</span>
+                    <span className="font-semibold text-slate-800">{evt.facultyCoordinatorName}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Registration Cutoff</span>
+                    <span className="font-semibold text-slate-800">
+                      {new Date(evt.registrationDeadline).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Action controls */}
+                <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isApproved && (
+                      <>
+                        <Link
+                          to={`/organizer/events/${evt._id}/roster`}
+                          className="px-3 py-1.5 rounded-lg bg-blue-50 text-academic-blue font-semibold hover:bg-blue-100 border border-blue-200 inline-flex items-center space-x-1"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>Roster & CSV</span>
+                        </Link>
+
+                        <Link
+                          to={`/organizer/events/${evt._id}/scanner`}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-50 text-academic-success font-semibold hover:bg-emerald-100 border border-emerald-200 inline-flex items-center space-x-1"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                          <span>Gate Scanner</span>
+                        </Link>
+
+                        <button
+                          onClick={() => {
+                            setSelectedEvent(evt);
+                            setAnnouncementModalOpen(true);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 inline-flex items-center space-x-1"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Announce</span>
+                        </button>
+                      </>
+                    )}
+
+                    {isDraft && (
+                      <button
+                        onClick={() => handleSubmitDraft(evt._id)}
+                        disabled={actionLoading}
+                        className="px-3 py-1.5 rounded-lg bg-academic-navy text-white font-semibold hover:bg-slate-800"
+                      >
+                        Submit Proposal
+                      </button>
+                    )}
+
+                    {isRejected && (
+                      <button
+                        onClick={() => handleSubmitDraft(evt._id)}
+                        disabled={actionLoading}
+                        className="px-3 py-1.5 rounded-lg bg-academic-blue text-white font-semibold hover:bg-blue-700"
+                      >
+                        Resubmit Proposal
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    {evt.status !== 'CANCELLED' && evt.status !== 'COMPLETED' && (
+                      <button
+                        onClick={() => handleCancelEvent(evt._id)}
+                        className="text-academic-error hover:underline font-semibold"
+                      >
+                        Cancel Event
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <EmptyState
+          icon={Calendar}
+          title="No events created yet"
+          description="Create your first proposal to start organizing campus activities."
+          action={
+            <Link
+              to="/organizer/events/new"
+              className="px-4 py-2 bg-academic-navy text-white text-xs font-semibold rounded-lg"
+            >
+              Create Proposal
+            </Link>
+          }
+        />
+      )}
+
+      {/* Broadcast Announcement Modal */}
+      <Modal
+        isOpen={announcementModalOpen}
+        onClose={() => setAnnouncementModalOpen(false)}
+        title={`Broadcast Announcement: ${selectedEvent?.title}`}
+      >
+        <form onSubmit={handleSendAnnouncement} className="space-y-4 text-xs">
+          <div>
+            <label className="block text-slate-700 font-semibold mb-1">Announcement Heading *</label>
+            <input
+              type="text"
+              required
+              value={announcementData.title}
+              onChange={(e) => setAnnouncementData({ ...announcementData, title: e.target.value })}
+              placeholder="e.g. Venue Room Update or Schedule Adjustment"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-academic-blue"
+            />
+          </div>
+
+          <div>
+            <label className="block text-slate-700 font-semibold mb-1">Message Body *</label>
+            <textarea
+              required
+              rows={4}
+              value={announcementData.message}
+              onChange={(e) => setAnnouncementData({ ...announcementData, message: e.target.value })}
+              placeholder="Enter message to dispatch directly to all registered students..."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-academic-blue"
+            />
+          </div>
+
+          <div className="pt-2 flex justify-end space-x-2">
+            <button
+              type="button"
+              onClick={() => setAnnouncementModalOpen(false)}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={actionLoading}
+              className="px-4 py-1.5 rounded-lg bg-academic-navy text-white font-semibold hover:bg-slate-800 disabled:opacity-50"
+            >
+              {actionLoading ? 'Broadcasting...' : 'Broadcast to Attendees'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

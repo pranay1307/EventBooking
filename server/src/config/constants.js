@@ -40,5 +40,6 @@ export const DEPARTMENTS = Object.freeze([
   'CE',
   'Pharmacy',
   'MCA',
-  'MBA'
+  'MBA',
+  'Administration'
 ]);
