@@ -1,0 +1,40 @@
+{
+  "name": "eventnext-server",
+  "version": "1.0.0",
+  "description": "EventNext - Campus Event Management Platform Backend API",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "seed:admin": "node src/utils/seeder.js"
+  },
+  "keywords": [
+    "eventnext",
+    "mern",
+    "express",
+    "mongodb",
+    "campus-events"
+  ],
+  "author": "EventNext Team",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "eventnext-monorepo": "file:..",
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.4.0",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.5.2",
+    "nodemailer": "^6.9.14"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.4"
+  },
+  "engines": {
+    "node": ">=20.15.0"
+  }
+}

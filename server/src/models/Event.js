@@ -1,0 +1,109 @@
+import mongoose from 'mongoose';
+import { EVENT_STATUS, EVENT_CATEGORIES } from '../config/constants.js';
+
+const eventSchema = new mongoose.Schema(
+  {
+    title: {
+      type: String,
+      required: [true, 'Event title is required'],
+      trim: true,
+      maxlength: [150, 'Title cannot exceed 150 characters']
+    },
+    slug: {
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true
+    },
+    description: {
+      type: String,
+      required: [true, 'Event description is required'],
+      minlength: [30, 'Description must be at least 30 characters']
+    },
+    category: {
+      type: String,
+      required: [true, 'Category is required'],
+      enum: EVENT_CATEGORIES
+    },
+    organizerRef: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true
+    },
+    department: {
+      type: String,
+      required: [true, 'Department is required']
+    },
+    venueRef: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Venue',
+      required: true
+    },
+    bannerUrl: {
+      type: String,
+      default: 'https://images.unsplash.com/photo-1504384308090-c894fdcc538d'
+    },
+    startDate: {
+      type: Date,
+      required: [true, 'Start date is required']
+    },
+    endDate: {
+      type: Date,
+      required: [true, 'End date is required']
+    },
+    registrationDeadline: {
+      type: Date,
+      required: [true, 'Registration deadline is required']
+    },
+    maxCapacity: {
+      type: Number,
+      required: [true, 'Max capacity is required'],
+      min: [1, 'Capacity must be at least 1']
+    },
+    registeredCount: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    status: {
+      type: String,
+      enum: Object.values(EVENT_STATUS),
+      default: EVENT_STATUS.PENDING_APPROVAL
+    },
+    rejectionRemarks: {
+      type: String,
+      trim: true
+    },
+    resubmissionCount: {
+      type: Number,
+      default: 0
+    },
+    tags: {
+      type: [String],
+      default: []
+    },
+    eligibility: {
+      type: String,
+      default: 'Open to all students'
+    },
+    facultyCoordinatorName: {
+      type: String,
+      required: true
+    },
+    facultyCoordinatorPhone: {
+      type: String,
+      required: true
+    }
+  },
+  {
+    timestamps: true
+  }
+);
+
+eventSchema.index({ status: 1, startDate: 1 });
+eventSchema.index({ venueRef: 1, status: 1, startDate: 1, endDate: 1 });
+eventSchema.index({ organizerRef: 1, status: 1 });
+eventSchema.index({ title: 'text', description: 'text', tags: 'text' });
+
+export const Event = mongoose.model('Event', eventSchema);
