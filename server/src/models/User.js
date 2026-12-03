@@ -131,11 +131,10 @@ const userSchema = new mongoose.Schema(
     department: {
       type: String,
       required: [true, 'Department is required'],
-      enum: DEPARTMENTS
+      trim: true
     },
     year: {
       type: Number,
-      enum: ACADEMIC_YEARS,
       required: [
         function () {
           return this.isNew && this.role === ROLES.STUDENT;

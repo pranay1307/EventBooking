@@ -109,7 +109,7 @@ export class TestApiClient {
   async request(method, routePath, { body, headers = {}, token } = {}) {
     const reqHeaders = {
       'Content-Type': 'application/json',
-      'X-Client-App': 'EventNext',
+      'X-Client-App': 'EventNest',
       'X-Requested-With': 'XMLHttpRequest',
       ...headers
     };
@@ -157,6 +157,14 @@ export class TestApiClient {
 export const extractOtpForEmail = (email) => {
   const matches = capturedTestEmails.filter(
     (e) => e.to.toLowerCase() === email.toLowerCase() && e.meta?.type === 'EMAIL_OTP'
+  );
+  const latest = matches[matches.length - 1];
+  return latest?.meta?.otp || null;
+};
+
+export const extractPasswordResetOtpForEmail = (email) => {
+  const matches = capturedTestEmails.filter(
+    (e) => e.to.toLowerCase() === email.toLowerCase() && e.meta?.type === 'PASSWORD_RESET_OTP'
   );
   const latest = matches[matches.length - 1];
   return latest?.meta?.otp || null;

@@ -6,6 +6,7 @@ import { useCampusConfig } from '../../context/ConfigContext.jsx';
 import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { ImageUpload } from '../../components/common/ImageUpload.jsx';
+import { GalleryUpload } from '../../components/common/GalleryUpload.jsx';
 
 const toLocalDatetimeInput = (iso) => {
   if (!iso) return '';
@@ -35,6 +36,11 @@ export const EditEventPage = () => {
     department: '',
     venueId: '',
     bannerUrl: '',
+    posterUrl: '',
+    posterPublicId: '',
+    logoUrl: '',
+    logoPublicId: '',
+    gallery: [],
     startDate: '',
     endDate: '',
     registrationDeadline: '',
@@ -61,7 +67,12 @@ export const EditEventPage = () => {
           category: evt.category || '',
           department: evt.department || '',
           venueId: evt.venueRef?._id || evt.venueRef || '',
-          bannerUrl: evt.bannerUrl || '',
+          bannerUrl: evt.posterUrl || evt.bannerUrl || '',
+          posterUrl: evt.posterUrl || evt.bannerUrl || '',
+          posterPublicId: evt.posterPublicId || '',
+          logoUrl: evt.logoUrl || '',
+          logoPublicId: evt.logoPublicId || '',
+          gallery: Array.isArray(evt.gallery) ? evt.gallery : [],
           startDate: toLocalDatetimeInput(evt.startDate),
           endDate: toLocalDatetimeInput(evt.endDate),
           registrationDeadline: toLocalDatetimeInput(evt.registrationDeadline),
@@ -119,11 +130,32 @@ export const EditEventPage = () => {
 
     setSubmitting(true);
     try {
+      const canEditCore = ['DRAFT', 'PENDING_APPROVAL', 'REJECTED'].includes(eventStatus);
+
+      if (!canEditCore) {
+        // Post-approval: update media & gallery safely via dedicated media endpoint
+        await api.patch(`/events/${id}/media`, {
+          bannerUrl: (formData.posterUrl || formData.bannerUrl).trim(),
+          posterUrl: (formData.posterUrl || formData.bannerUrl).trim(),
+          posterPublicId: formData.posterPublicId || '',
+          logoUrl: formData.logoUrl.trim(),
+          logoPublicId: formData.logoPublicId || '',
+          gallery: formData.gallery || []
+        });
+        navigate('/organizer/events');
+        return;
+      }
+
       const payload = {
         ...formData,
         title: formData.title.trim(),
         description: formData.description.trim(),
-        bannerUrl: formData.bannerUrl.trim(),
+        bannerUrl: (formData.posterUrl || formData.bannerUrl).trim(),
+        posterUrl: (formData.posterUrl || formData.bannerUrl).trim(),
+        posterPublicId: formData.posterPublicId || '',
+        logoUrl: formData.logoUrl.trim(),
+        logoPublicId: formData.logoPublicId || '',
+        gallery: formData.gallery || [],
         maxCapacity: Number(formData.maxCapacity),
         tags: formData.tags
           .split(',')
@@ -287,15 +319,51 @@ export const EditEventPage = () => {
           />
         </div>
 
-        <div className="sm:col-span-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <ImageUpload
             label="Poster Image (Optional)"
-            value={formData.bannerUrl}
-            disabled={!isEditable}
-            onChange={(url) => setFormData((prev) => ({ ...prev, bannerUrl: url }))}
+            value={formData.posterUrl || formData.bannerUrl}
+            publicId={formData.posterPublicId}
+            disabled={eventStatus === 'CANCELLED'}
+            uploadContext={{ eventId: id }}
+            onChange={(url, publicId) =>
+              setFormData((prev) => ({
+                ...prev,
+                bannerUrl: url,
+                posterUrl: url,
+                posterPublicId: publicId || ''
+              }))
+            }
             type="poster"
             maxSizeMB={5}
             helperText="Upload event poster to Cloudinary or specify external image URL."
+          />
+
+          <ImageUpload
+            label="Event Logo (Optional)"
+            value={formData.logoUrl}
+            publicId={formData.logoPublicId}
+            disabled={eventStatus === 'CANCELLED'}
+            uploadContext={{ eventId: id }}
+            onChange={(url, publicId) =>
+              setFormData((prev) => ({
+                ...prev,
+                logoUrl: url,
+                logoPublicId: publicId || ''
+              }))
+            }
+            type="event-logo"
+            maxSizeMB={2}
+            helperText="Square logo for event branding (Max 2 MB)."
+          />
+        </div>
+
+        <div>
+          <GalleryUpload
+            value={formData.gallery}
+            disabled={eventStatus === 'CANCELLED'}
+            uploadContext={{ eventId: id }}
+            onChange={(nextGallery) => setFormData((prev) => ({ ...prev, gallery: nextGallery }))}
           />
         </div>
 
@@ -380,11 +448,10 @@ export const EditEventPage = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-slate-700 font-semibold mb-1">Faculty Coordinator *</label>
+            <label className="block text-slate-700 font-semibold mb-1">Faculty Coordinator (Optional)</label>
             <input
               type="text"
               name="facultyCoordinatorName"
-              required
               disabled={!isEditable}
               value={formData.facultyCoordinatorName}
               onChange={handleChange}
@@ -393,11 +460,10 @@ export const EditEventPage = () => {
           </div>
 
           <div>
-            <label className="block text-slate-700 font-semibold mb-1">Coordinator Phone *</label>
+            <label className="block text-slate-700 font-semibold mb-1">Coordinator Phone (Optional)</label>
             <input
               type="tel"
               name="facultyCoordinatorPhone"
-              required
               disabled={!isEditable}
               value={formData.facultyCoordinatorPhone}
               onChange={handleChange}
@@ -406,7 +472,7 @@ export const EditEventPage = () => {
           </div>
         </div>
 
-        {isEditable && (
+        {isEditable ? (
           <div className="pt-4 border-t border-slate-100 flex flex-wrap justify-end gap-3">
             {eventStatus === 'DRAFT' ? (
               <>
@@ -423,7 +489,13 @@ export const EditEventPage = () => {
               </Button>
             )}
           </div>
-        )}
+        ) : eventStatus !== 'CANCELLED' ? (
+          <div className="pt-4 border-t border-slate-100 flex justify-end">
+            <Button type="submit" variant="primary" loading={submitting}>
+              Save Event Media &amp; Gallery
+            </Button>
+          </div>
+        ) : null}
       </form>
     </div>
   );

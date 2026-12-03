@@ -1,9 +1,9 @@
-﻿# EventNest — Quality Assurance & Test Execution Report
+# EventNest — Quality Assurance & Test Execution Report
 
 **Application:** EventNest — Campus Event Management Platform  
-**Test Execution Timestamp:** 2026-11-30T13:44:00+05:30  
+**Test Execution Timestamp:** 2026-12-02  
 **Runtime:** Node.js v22.20.0 (`node:test` + `node:assert/strict`)  
-**Isolated Test Database:** `EventNest_integration_test` (MongoDB Atlas Replica Set — Real `EventNest` database completely preserved)
+**Isolated Test Database:** `eventnext_integration_test` (MongoDB Atlas Replica Set — live `eventnext` database preserved intact)  
 
 ---
 
@@ -11,54 +11,27 @@
 
 | Check Category | Target / Command | Outcome | Details |
 | :--- | :--- | :---: | :--- |
-| **Unit Tests** | `npm --prefix server run test:unit` (5 suites, 21 cases) | **PASSED** | 21/21 cases passed (role forcing, bcrypt, HMAC-SHA256 ticket signing + version rotation, interval math, OCC simulation) |
-| **Express API Integration Tests** | `npm --prefix server run test:integration` (4 suites, 7 comprehensive workflows) | **PASSED** | Live HTTP requests against Express `app.js` + MongoDB Atlas `EventNest_integration_test` replica set (`EMAIL_MODE=test`) |
-| **Frontend Production Build** | `npm --prefix client run build` | **PASSED** | Vite v5.4.21 transformed 2,030 modules cleanly with 0 errors (`dist/` generated) |
-| **Live Server & Vite Proxy Smoke Check** | `http://localhost:5173/api/v1/{health,config/public,events}` + `/` | **PASSED** | Real Express server (port 5000) connected to Atlas `EventNest` + Vite dev proxy (port 5173) verified live |
-| **Non-Destructive Index Migration** | `node server/src/utils/migrateIndexes.js` | **PASSED** | Normalized 1 legacy empty `universityRollNo` without deleting records; synchronized partial unique index |
-| **Gmail SMTP Connectivity Check** | `npm --prefix server run verify:smtp` | **PASSED** | STARTTLS verified successfully against `smtp.gmail.com:587` with real credentials; sender formatted as `"EventNest" <user@domain>` |
-| **End-to-End Browser Audit** | Browser Subagent walkthrough (Desktop + Mobile viewports) | **BLOCKED** | `chrome_devtools` MCP server / browser automation tools were unavailable in the current environment session |
-| **Static Linter (`npm run lint`)** | Workspace lint command | **UNTESTED** | No ESLint script is configured in `client/package.json` or `server/package.json` |
+| **Unit Tests** | `npm --prefix server run test:unit` | **PASSED** | 5 suites, 21/21 cases passed (role forcing, bcrypt, HMAC-SHA256 QR, interval math, OCC) |
+| **Express API Integration Tests** | `npm --prefix server run test:integration` | **PASSED** | 7 suites, 10/10 workflows passed against Atlas `eventnext_integration_test` (`EMAIL_MODE=test`) |
+| **Concurrency Tests** | Included in suites `01`, `02`, `03`, `04`, `05`, `07` | **PASSED** | Concurrent OTP verify, refresh rotation, OCC venue approvals, last-seat registration, manual check-in, invitation accept, password reset |
+| **Authorization & Security Tests** | Included in suites `03`, `05`, `06` | **PASSED** | Cross-club event creation/edit (`403`), volunteer scope (`403`), expired team/volunteer (`403`), media ownership (`403`/`404`/`409`), private member roster (`401`/`403`) |
+| **Cloudinary Connectivity** | `npm --prefix server run verify:cloudinary` | **PASSED** | Live ping verified (`cloudName: dfdnrqk8`) |
+| **Gmail SMTP Connectivity** | `npm --prefix server run verify:smtp` | **PASSED** | Live STARTTLS verified (`smtp.gmail.com:587`, sender `"EventNest" <...>`) |
+| **Frontend ESLint** | `npm --prefix client run lint` | **PASSED (0 errors)** | 0 errors, 22 warnings (unused icons / hook deps in existing pages) |
+| **Frontend Production Build** | `npm --prefix client run build` | **PASSED** | Vite v5.4.21 transformed 2,040 modules cleanly with 0 errors (`dist/` generated with vendor/ui chunk splitting) |
+| **Live HTTP Smoke Check** | `http://localhost:5173/{,favicon.svg,api/v1/health,api/v1/config/public,api/v1/events}` | **PASSED** | All 5 endpoints returned HTTP `200` (`favicon.svg` served as `image/svg+xml`) |
+| **Dependency Security Audit** | `npm audit --omit=dev` | **REPORTED** | 0 critical, 2 high, 1 moderate, 0 low (documented in `SECURITY_REVIEW.md`) |
+| **End-to-End Browser & 768px Audit** | `chrome_devtools` browser subagent | **BLOCKED** | Chrome remote debugging (`DevToolsActivePort`) unavailable in session — see `MANUAL_TEST_CHECKLIST.md` |
+| **Physical Mobile Camera & Real Inbox** | Manual device verification | **MANUAL REQUIRED** | See `MANUAL_TEST_CHECKLIST.md` |
 
 ---
 
-## 2. Genuine Express API Integration Test Coverage (`server/tests/integration/`)
+## 2. Integration Test Suites (`server/tests/integration/`)
 
-All integration tests execute genuine HTTP requests (with cookie jar, `X-Client-App: EventNest`, `X-Requested-With`, and JWT Bearer headers) against the live Express router and a real MongoDB Atlas replica set:
-
-### Suite A: Registration Validation & 6-Digit Email OTP (`01_registration_otp.test.js`) — **PASSED (3/3)**
-- Verified rejection (`400`) for every missing mandatory field (`fullName`, `email`, `universityRollNo`, `department`, `year`, `section`, `phoneNumber`, `password`), whitespace-only inputs, password confirmation mismatches, and disallowed email domains.
-- Verified public signup ignores `{ role: 'Admin' }` and persists `Student`; never stores `confirmPassword`; never leaks plaintext OTPs in API responses or unhashed digests in MongoDB.
-- Verified duplicate email (`409`) and duplicate `universityRollNo` (`409`).
-- Verified unverified accounts are rejected on login (`403`, `requiresVerification: true`).
-- Verified 60-second resend cooldown (`429`), 5-attempt invalid OTP challenge lockout, old challenge invalidation on resend, expired OTP rejection (`400`), concurrent OTP verification atomicity (`Promise.all` $\rightarrow$ strictly one `200`), OTP reuse prevention, and successful verified login.
-
-### Suite B: Authentication, Concurrency-Safe Session Rotation & Profile (`02_auth_sessions_profile.test.js`) — **PASSED (2/2)**
-- Verified invalid login rejection (`401`).
-- Verified concurrent refresh token rotation (`Promise.all` inside 5-second grace window returns `[200, 409]` WITHOUT wrongly terminating the user's active session family!).
-- Verified true replay reuse outside the grace window terminates the entire `Session` family and immediately blocks `sid`-bound access tokens (`401`).
-- Verified logout immediately invalidates both refresh cookies and existing `sid`-bound access tokens.
-- Verified admin suspension (`PATCH /admin/users/:id/status`) immediately locks out active tokens (`401`).
-- Verified forgot/reset password revokes all active sessions and permits login with the new password.
-- Verified `/users/profile` omits sensitive fields and prevents `role`/`isEmailVerified` mass assignment.
-
-### Suite C: Event Lifecycle, IDOR Guards, Venues & Concurrent OCC Approvals (`03_events_venues_occ.test.js`) — **PASSED (1/1)**
-- Verified Admin venue creation, Student role promotion to Organizer, and unauthorized Student creation block (`403`).
-- Verified capacity exceeding venue capacity rejection (`400`).
-- Verified `DRAFT` creation, public visibility guard (`404` for drafts to public), IDOR modification block (`403` to non-owner organizer), draft edit + submission (`PATCH /events/:id/submit`), rejection requiring mandatory remarks (`400` on blank remarks), and `REJECTED` resubmission (`PUT /events/:id/resubmit`).
-- Verified concurrent overlapping Admin approval race (`Promise.all` on two conflicting pending proposals $\rightarrow$ strictly `[200, 409]`, `Venue.bookingVersion === 1`), and verified the approved event immediately appears on `GET /events`.
-
-### Suite D: Transactional Registration, QR Gate Scanner, Roster Search, CSV & Analytics (`04_registration_qr_dynamic.test.js`) — **PASSED (1/1)**
-- Verified registration, duplicate prevention (`409`), cancellation rollback, and re-registration credential rotation (`ticketVersion: 2` + new `ticketNumber`) causing old cancelled v1 QR passes to be rejected (`400`).
-- Verified concurrent last-seat race (3 concurrent students racing for 1 remaining seat $\rightarrow$ strictly `1` succeeds with `201`, final `registeredCount === 2`).
-- Verified forged QR rejection, valid QR gate scan (`200 VALID`), duplicate QR check-in block (`409 DUPLICATE`), and concurrent atomic manual roll-number check-in (`[200, 409]`).
-- Verified DB-level roster search filtering occurs before pagination (`totalItems` accurate).
-- Verified unauthorized CSV block (`403`) and Excel formula-injection neutralization (`'=HYPERLINK...`).
-- Verified attendee-only feedback enforcement (`201` attended vs `403` non-attended) and live MongoDB-calculated Organizer and Admin turnout analytics.
-
----
-
-## 3. Remaining Manual Verification Required
-
-1. **Real Gmail SMTP Delivery & Inbox Confirmation:** Update `SMTP_HOST=smtp.gmail.com` in `server/.env` (and remove spaces in `SMTP_PASS` if copying directly from Google's 16-char prompt), then run `npm --prefix server run verify:smtp` and complete one live registration to verify actual Gmail inbox delivery.
-2. **Visual & Responsive Browser Inspection (375px / 768px / 1024px / 1440px):** Open `http://localhost:5173` in Chrome/Edge after starting both servers to visually verify responsive layouts, interactive camera permissions on `GateScannerPage`, and all navigation paths because automated `chrome_devtools` tools were unavailable in this environment.
+1. **`01_registration_otp.test.js` (3/3 PASS):** Registration validation, Student role enforcement, 6-digit HMAC OTP verification, 60s cooldown, 5-attempt lockout, expiry, concurrent verification atomicity.
+2. **`02_auth_sessions_profile.test.js` (2/2 PASS):** Concurrent refresh grace window (`[200, 409]`), replay reuse family revocation, logout revocation, mandatory suspension reason + session lock, 6-digit OTP password reset, profile mass-assignment protection.
+3. **`03_events_venues_occ.test.js` (1/1 PASS):** Venue creation, Student promotion, capacity validation, draft visibility guard (`404`), IDOR protection (`403`), rejection remarks, resubmission, concurrent OCC venue approval (`[200, 409]`).
+4. **`04_registration_qr_dynamic.test.js` (1/1 PASS):** Transactional registration, cancellation, re-registration credential rotation (`ticketVersion: 2`), last-seat race, forged/duplicate QR rejection, atomic manual check-in, DB-level roster search, CSV formula neutralization, completed-event feedback enforcement, live analytics.
+5. **`05_clubs_invitations_rbac.test.js` (1/1 PASS):** Club creation, Club Head appointment preserving `Student` role, private `GET /clubs/:id/members` protection (`401`/`403`/`200`), atomic concurrent invitation acceptance (`[200, 409]`), unauthorized/expired club event creation blocked (`403`), event-scoped volunteer QR scan (`200` Event A / `403` Event B / `403` CSV / `403` expired), revoked organizer immediate rejection (`403`), `AuditLog` verification.
+6. **`06_media_ownership_validation.test.js` (1/1 PASS):** Magic-byte image validation rejecting disguised payloads (`400`), volunteer upload blocked (`403`), campus-logo & cross-club logo blocked (`403`), cross-organizer deletion blocked (`403`), foreign `publicId` claiming blocked (`403`), referenced asset deletion blocked (`409`), unknown `publicId` blocked (`404`), safe replacement cleaning old unreferenced asset after DB commit.
+7. **`07_recovery_notifications_feedback_config.test.js` (1/1 PASS):** Concurrent password reset OTP & token consumption (`[200, 409]` / `[200, 400]`), `REGISTERED`+`ATTENDED` announcements excluding `CANCELLED`, notification pagination + private isolation + mark-all-read, ongoing feedback rejection (`400`) vs completed feedback (`201`), dynamic category/department/course/year configuration, last-admin suspension guard (`400`), `EmailDeliveryLog` tracking.

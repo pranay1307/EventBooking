@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Ticket, Calendar, MapPin, Printer, AlertCircle, XCircle } from 'lucide-react';
+import { Ticket, Printer } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';

@@ -1,10 +1,10 @@
-﻿# Database Architecture & Data Dictionary
+# Database Architecture & Data Dictionary
 ## EventNest — Campus Event Management Platform for KIET Group of Institutions
 
-**Document Version:** 1.1.0  
+**Document Version:** 2.0.0  
 **Authors:** Senior Software Architect & Security Engineer  
 **Database Engine:** MongoDB 6.0+ (Mongoose ODM 8.x)  
-**Status:** Under Review (Awaiting Stakeholder Sign-Off)
+**Status:** Production-Hardened (Gap Closure Complete)  
 
 ---
 
@@ -13,11 +13,11 @@
 MongoDB was selected as the persistence store for EventNest to deliver rich document modeling, compound indexes, and multi-document ACID transactions without the overhead of heavy relational migrations.
 
 ### Key Architectural Principles
-1. **Decoupled Institutional Data:** Data models do not rely on hardcoded integration with internal college registries. All institutional entities (departments, venues, clubs) are modular and dynamic.
-2. **Immutable Role Assignment on Signup:** The `User` schema enforces `role: 'Student'` by default. Public signup controllers never persist client-provided role fields.
-3. **Email Verification State Machine:** New accounts persist `isEmailVerified: false` with a hashed verification token until ownership is confirmed.
-4. **Hashed Session & OTP Storage:** Refresh tokens are stored in a dedicated `Session` collection (`refreshTokenHash` SHA-256 digest + `familyId`), and 6-digit email OTPs are stored exclusively as HMAC-SHA256 digests (`emailOtpDigest`) bound to `OTP_SECRET` and challenge IDs.
-5. **ACID Transaction Guarantees:** Multi-document Mongoose transactions guarantee consistency during concurrent seat booking, cancellation, and venue approvals.
+1. **Decoupled Institutional Data (`CampusConfig`):** Courses, departments, academic years, sections, event categories, eligibility rules, and institutional branding (`branding.collegeLogoUrl`, `branding.collegeLogoPublicId`) are served dynamically from MongoDB without hardcoded static dropdown enums.
+2. **Immutable Role Assignment on Signup & Capability Preservation:** The `User` schema enforces `role: 'Student'` by default. Accepting club invitations grants `ClubMembership` capabilities without overwriting `Student` identity.
+3. **Email Verification & Atomic Recovery:** New accounts persist `isEmailVerified: false` with HMAC-SHA256 OTP digests (`emailOtpDigest`) bound to `OTP_SECRET` and challenge IDs. Password reset uses atomic `findOneAndUpdate` with active-user guards.
+4. **Hashed Session & Media Ownership Storage:** Refresh tokens live in `Session` (`refreshTokenHash` + `familyId`). Uploaded Cloudinary assets are tracked in `MediaAsset` (`publicId`, `uploadedBy`, `resourceType`, `resourceId`, `clubRef`, `status`) to enforce ownership and reference protection.
+5. **ACID Transaction Guarantees & Audit Trails:** Multi-document Mongoose transactions protect registrations, invitation acceptances, venue OCC approvals, and last-admin role guards, while `AuditLog` and `EmailDeliveryLog` record governance actions and email delivery outcomes.
 
 ---
 

@@ -2,7 +2,16 @@ import { Club } from '../models/Club.js';
 import { ClubMembership } from '../models/ClubMembership.js';
 import { User } from '../models/User.js';
 import { Event } from '../models/Event.js';
-import { ROLES } from '../config/constants.js';
+import { Notification } from '../models/Notification.js';
+import { recordAuditLog } from '../models/AuditLog.js';
+import {
+  isClubActiveAndUnexpired,
+  isMembershipActiveAndUnexpired,
+  authorizeClubManagement
+} from '../services/authorizationService.js';
+import { verifyAndAttachMediaAssets, safeCleanupReplacedMedia } from './mediaController.js';
+import { ROLES, EVENT_STATUS } from '../config/constants.js';
+import { escapeRegex } from '../utils/regex.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 
@@ -11,7 +20,7 @@ const generateSlug = (name) => {
 };
 
 /**
- * Public listing of clubs with optional type/department filters
+ * Public listing of clubs with optional type/department filters (GC-004: public metadata only)
  */
 export const getClubs = catchAsync(async (req, res) => {
   const { type, department, search, includeInactive } = req.query;
@@ -23,15 +32,18 @@ export const getClubs = catchAsync(async (req, res) => {
 
   if (type) query.organizationType = type;
   if (department) query.department = department;
-  if (search) {
+  if (search && String(search).trim()) {
+    const safeSearch = escapeRegex(String(search).trim().slice(0, 100));
     query.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { description: { $regex: search, $options: 'i' } }
+      { name: { $regex: safeSearch, $options: 'i' } },
+      { description: { $regex: safeSearch, $options: 'i' } }
     ];
   }
 
+  const headSelect = req.user?.role === ROLES.ADMIN ? 'fullName email department phoneNumber' : 'fullName department';
+
   const clubs = await Club.find(query)
-    .populate('heads', 'fullName email department phoneNumber')
+    .populate('heads', headSelect)
     .sort({ organizationType: 1, name: 1 });
 
   res.status(200).json({
@@ -42,36 +54,55 @@ export const getClubs = catchAsync(async (req, res) => {
 });
 
 /**
- * Get single club by ID or slug
+ * Get single club public details by ID or slug (GC-004: no private member rosters leaked)
  */
 export const getClubByIdOrSlug = catchAsync(async (req, res, next) => {
   const { idOrSlug } = req.params;
   const isObjectId = /^[0-9a-fA-F]{24}$/.test(idOrSlug);
 
   const club = await Club.findOne(isObjectId ? { _id: idOrSlug } : { slug: idOrSlug.toLowerCase() })
-    .populate('heads', 'fullName email department phoneNumber')
-    .populate('createdBy', 'fullName email');
+    .populate('heads', 'fullName department');
 
   if (!club) {
     return next(new AppError('Club or organizing society not found.', 404));
   }
 
-  // Get active members count and upcoming events count
-  const [memberCount, upcomingEventCount] = await Promise.all([
-    ClubMembership.countDocuments({ clubId: club._id, status: 'ACTIVE' }),
+  const [upcomingEvents, upcomingEventCount] = await Promise.all([
+    Event.find({
+      clubRef: club._id,
+      status: { $in: [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING] },
+      endDate: { $gte: new Date() }
+    })
+      .select('title slug category startDate endDate posterUrl bannerUrl venueRef')
+      .populate('venueRef', 'name block')
+      .sort({ startDate: 1 })
+      .limit(6),
     Event.countDocuments({
       clubRef: club._id,
-      status: 'APPROVED',
-      startDate: { $gte: new Date() }
+      status: { $in: [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING] },
+      endDate: { $gte: new Date() }
     })
   ]);
 
   res.status(200).json({
     success: true,
     data: {
-      ...club.toObject(),
+      _id: club._id,
+      name: club.name,
+      slug: club.slug,
+      description: club.description,
+      organizationType: club.organizationType,
+      scope: club.scope,
+      department: club.department,
+      logoUrl: club.logoUrl,
+      facultyCoordinator: club.facultyCoordinator?.name
+        ? { name: club.facultyCoordinator.name }
+        : undefined,
+      heads: club.heads,
+      status: club.status,
+      validUntil: club.validUntil,
+      upcomingEvents,
       stats: {
-        memberCount,
         upcomingEventCount
       }
     }
@@ -104,6 +135,22 @@ export const createClub = catchAsync(async (req, res, next) => {
     return next(new AppError('A club or society with this name or slug already exists.', 409));
   }
 
+  if (logoPublicId) {
+    await verifyAndAttachMediaAssets({
+      user: req.user,
+      entries: [{ publicId: logoPublicId, assetType: 'club-logo' }],
+      resourceType: 'UNATTACHED'
+    });
+  }
+
+  let parsedValidUntil;
+  if (validUntil) {
+    parsedValidUntil = new Date(validUntil);
+    if (Number.isNaN(parsedValidUntil.getTime())) {
+      return next(new AppError('Invalid temporary team validity date.', 400));
+    }
+  }
+
   const club = await Club.create({
     name: name.trim(),
     slug,
@@ -111,12 +158,31 @@ export const createClub = catchAsync(async (req, res, next) => {
     organizationType: organizationType || 'CLUB',
     scope: scope || 'CAMPUS',
     department: department ? department.trim() : undefined,
-    logoUrl,
-    logoPublicId,
+    logoUrl: logoUrl ? String(logoUrl).trim() : '',
+    logoPublicId: logoPublicId ? String(logoPublicId).trim() : undefined,
     facultyCoordinator: facultyCoordinator || {},
-    validUntil: validUntil ? new Date(validUntil) : undefined,
+    validUntil: parsedValidUntil,
     createdBy: req.user._id,
     status: 'ACTIVE'
+  });
+
+  if (logoPublicId) {
+    await verifyAndAttachMediaAssets({
+      user: req.user,
+      entries: [{ publicId: logoPublicId, assetType: 'club-logo' }],
+      resourceType: 'CLUB',
+      resourceId: club._id,
+      clubRef: club._id
+    });
+  }
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetClubId: club._id,
+    category: 'CLUB',
+    action: club.organizationType === 'TEMPORARY_TEAM' ? 'TEMP_TEAM_CREATED' : 'CLUB_CREATED',
+    scope: `CLUB:${club._id}`,
+    metadata: { name: club.name, organizationType: club.organizationType, validUntil: club.validUntil || null }
   });
 
   res.status(201).json({
@@ -127,37 +193,75 @@ export const createClub = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Admin / Club Head: Update club details
+ * Admin / Scoped Club Head: Update club details (GC-001, GC-010, GC-011)
  */
 export const updateClub = catchAsync(async (req, res, next) => {
-  const { id } = req.params;
-  const club = await Club.findById(id);
+  const club = req.club || (await authorizeClubManagement(req.user, req.params.id));
 
-  if (!club) {
-    return next(new AppError('Club not found.', 404));
+  const { name, description, logoUrl, logoPublicId, facultyCoordinator, department, scope, validUntil } = req.body;
+
+  const oldPublicIds = [];
+  if (logoPublicId !== undefined || logoUrl !== undefined) {
+    const incomingUrl = logoUrl !== undefined ? String(logoUrl || '').trim() : club.logoUrl;
+    const incomingPublicId =
+      logoPublicId !== undefined
+        ? (logoPublicId ? String(logoPublicId).trim() : '')
+        : (!incomingUrl ? '' : club.logoPublicId || '');
+
+    if (club.logoPublicId && club.logoPublicId !== incomingPublicId) {
+      oldPublicIds.push(club.logoPublicId);
+    }
+
+    if (incomingPublicId) {
+      await verifyAndAttachMediaAssets({
+        user: req.user,
+        entries: [{ publicId: incomingPublicId, assetType: 'club-logo' }],
+        resourceType: 'CLUB',
+        resourceId: club._id,
+        clubRef: club._id
+      });
+    }
+
+    club.logoUrl = incomingUrl || '';
+    club.logoPublicId = incomingPublicId || undefined;
   }
 
-  // Scoped authorization: Admin or appointed Club Head of this club
-  const isHead = club.heads.some((h) => h.toString() === req.user._id.toString());
-  if (req.user.role !== ROLES.ADMIN && !isHead) {
-    return next(new AppError('You do not have permission to manage this club.', 403));
+  if (description !== undefined && String(description).trim()) {
+    club.description = String(description).trim();
   }
-
-  const { description, logoUrl, logoPublicId, facultyCoordinator, department, scope, validUntil } = req.body;
-
-  if (description) club.description = description.trim();
-  if (logoUrl !== undefined) club.logoUrl = logoUrl;
-  if (logoPublicId !== undefined) club.logoPublicId = logoPublicId;
   if (facultyCoordinator) club.facultyCoordinator = facultyCoordinator;
 
-  // Only Admin can change scope, department or validity
+  // Only Admin can rename club or change scope, department or validity
   if (req.user.role === ROLES.ADMIN) {
+    if (name !== undefined && String(name).trim() && String(name).trim() !== club.name) {
+      const cleanName = String(name).trim();
+      const newSlug = generateSlug(cleanName);
+      const conflict = await Club.findOne({ _id: { $ne: club._id }, $or: [{ name: cleanName }, { slug: newSlug }] });
+      if (conflict) {
+        return next(new AppError('Another organization already uses this name or slug.', 409));
+      }
+      club.name = cleanName;
+      club.slug = newSlug;
+    }
     if (department !== undefined) club.department = department;
     if (scope !== undefined) club.scope = scope;
     if (validUntil !== undefined) club.validUntil = validUntil ? new Date(validUntil) : null;
   }
 
   await club.save();
+
+  if (oldPublicIds.length > 0) {
+    await safeCleanupReplacedMedia(oldPublicIds);
+  }
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetClubId: club._id,
+    category: 'CLUB',
+    action: 'CLUB_UPDATED',
+    scope: `CLUB:${club._id}`,
+    metadata: { name: club.name }
+  });
 
   res.status(200).json({
     success: true,
@@ -180,6 +284,15 @@ export const toggleClubStatus = catchAsync(async (req, res, next) => {
   club.status = club.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
   await club.save();
 
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetClubId: club._id,
+    category: 'CLUB',
+    action: club.status === 'ACTIVE' ? 'CLUB_ACTIVATED' : 'CLUB_DEACTIVATED',
+    scope: `CLUB:${club._id}`,
+    metadata: { name: club.name, status: club.status }
+  });
+
   res.status(200).json({
     success: true,
     message: `Club marked as ${club.status}.`,
@@ -188,7 +301,7 @@ export const toggleClubStatus = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Admin: Appoint a verified student as Club Head (EN-F002)
+ * Admin: Appoint a verified user as Club Head without overwriting their institutional role (GC-006, EN-F002)
  */
 export const appointClubHead = catchAsync(async (req, res, next) => {
   const { id } = req.params;
@@ -214,39 +327,55 @@ export const appointClubHead = catchAsync(async (req, res, next) => {
     return next(new AppError('Suspended accounts cannot be appointed as Club Heads.', 400));
   }
 
-  // Add to heads array if not already present
   if (!club.heads.some((h) => h.toString() === userToAppoint._id.toString())) {
     club.heads.push(userToAppoint._id);
     await club.save();
   }
 
-  // Upsert ClubMembership with role CLUB_HEAD
   await ClubMembership.findOneAndUpdate(
     { clubId: club._id, userId: userToAppoint._id },
     {
-      role: 'CLUB_HEAD',
-      designation: 'Club Head',
-      status: 'ACTIVE',
-      assignedBy: req.user._id
+      $set: {
+        role: 'CLUB_HEAD',
+        designation: 'Club Head',
+        status: 'ACTIVE',
+        assignedBy: req.user._id,
+        expiresAt: club.organizationType === 'TEMPORARY_TEAM' ? club.validUntil : undefined
+      },
+      $unset: { revokedAt: '', revokedBy: '' }
     },
     { upsert: true, new: true }
   );
 
-  // If user is a Student, upgrade their global role to Organizer so standard organizer routes work
-  if (userToAppoint.role === ROLES.STUDENT) {
-    userToAppoint.role = ROLES.ORGANIZER;
-    await userToAppoint.save({ validateModifiedOnly: true });
-  }
+  await Notification.create({
+    recipientId: userToAppoint._id,
+    title: `Appointed as Club Head: ${club.name}`,
+    message: `Campus administration appointed you as Club Head for ${club.name}. You can now manage team members and club events.`,
+    type: 'ANNOUNCEMENT',
+    redirectUrl: '/club-head/dashboard'
+  });
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: userToAppoint._id,
+    targetClubId: club._id,
+    category: 'MEMBERSHIP',
+    action: 'CLUB_HEAD_APPOINTED',
+    scope: `CLUB:${club._id}`,
+    metadata: { clubName: club.name, appointeeEmail: userToAppoint.email }
+  });
+
+  const populated = await Club.findById(club._id).populate('heads', 'fullName email department');
 
   res.status(200).json({
     success: true,
     message: `${userToAppoint.fullName} appointed as Club Head for ${club.name}.`,
-    data: club
+    data: populated
   });
 });
 
 /**
- * Admin: Revoke Club Head privileges (EN-F002)
+ * Admin: Revoke Club Head privileges immediately without altering Student role (GC-006, EN-F002)
  */
 export const revokeClubHead = catchAsync(async (req, res, next) => {
   const { id, userId } = req.params;
@@ -259,61 +388,78 @@ export const revokeClubHead = catchAsync(async (req, res, next) => {
   club.heads = club.heads.filter((h) => h.toString() !== userId);
   await club.save();
 
-  // Mark membership inactive
   await ClubMembership.findOneAndUpdate(
     { clubId: club._id, userId },
-    { status: 'INACTIVE', role: 'ORGANIZER' }
+    {
+      $set: {
+        status: 'INACTIVE',
+        revokedAt: new Date(),
+        revokedBy: req.user._id
+      }
+    }
   );
 
-  // Check if user has other active club head or organizer memberships
-  const otherActiveMemberships = await ClubMembership.countDocuments({
-    userId,
-    status: 'ACTIVE',
-    role: { $in: ['CLUB_HEAD', 'ORGANIZER'] }
+  await Notification.create({
+    recipientId: userId,
+    title: `Leadership Update: ${club.name}`,
+    message: `Your Club Head privileges for ${club.name} have been revoked by campus administration.`,
+    type: 'ANNOUNCEMENT',
+    redirectUrl: '/student/dashboard'
   });
 
-  const user = await User.findById(userId);
-  if (user && user.role !== ROLES.ADMIN && otherActiveMemberships === 0) {
-    user.role = ROLES.STUDENT;
-    await user.save({ validateModifiedOnly: true });
-  }
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: userId,
+    targetClubId: club._id,
+    category: 'MEMBERSHIP',
+    action: 'CLUB_HEAD_REVOKED',
+    scope: `CLUB:${club._id}`,
+    metadata: { clubName: club.name }
+  });
+
+  const populated = await Club.findById(club._id).populate('heads', 'fullName email department');
 
   res.status(200).json({
     success: true,
     message: 'Club Head privileges revoked successfully.',
-    data: club
+    data: populated
   });
 });
 
 /**
- * Get clubs associated with the authenticated user (Head, Organizer, or Volunteer)
+ * Get active unexpired clubs associated with the authenticated user (Head, Organizer, or Volunteer)
  */
 export const getMyClubs = catchAsync(async (req, res) => {
+  const now = new Date();
   const memberships = await ClubMembership.find({
     userId: req.user._id,
     status: 'ACTIVE'
   }).populate('clubId');
 
-  // Also include clubs where user is directly in the heads array
   const headedClubs = await Club.find({ heads: req.user._id, status: 'ACTIVE' });
 
   const clubMap = new Map();
   memberships.forEach((m) => {
-    if (m.clubId) {
+    if (m.clubId && isClubActiveAndUnexpired(m.clubId, now) && isMembershipActiveAndUnexpired(m, now)) {
       clubMap.set(m.clubId._id.toString(), {
         club: m.clubId,
         role: m.role,
-        designation: m.designation
+        designation: m.designation,
+        permissions: m.permissions,
+        assignedEvents: m.assignedEvents || [],
+        expiresAt: m.expiresAt || null
       });
     }
   });
 
   headedClubs.forEach((c) => {
-    if (!clubMap.has(c._id.toString())) {
+    if (isClubActiveAndUnexpired(c, now) && !clubMap.has(c._id.toString())) {
       clubMap.set(c._id.toString(), {
         club: c,
         role: 'CLUB_HEAD',
-        designation: 'Club Head'
+        designation: 'Club Head',
+        assignedEvents: [],
+        expiresAt: c.validUntil || null
       });
     }
   });
@@ -325,18 +471,251 @@ export const getMyClubs = catchAsync(async (req, res) => {
 });
 
 /**
- * Get active members and organizing team for a club
+ * Protected paginated club members listing (GC-004):
+ * Requires authentication + Admin or active authorized Club Head / Organizer of this club.
  */
 export const getClubMembers = catchAsync(async (req, res, next) => {
   const { id } = req.params;
+  const { search = '', status = 'ACTIVE', page = 1, limit = 20 } = req.query;
 
-  const members = await ClubMembership.find({ clubId: id, status: 'ACTIVE' })
-    .populate('userId', 'fullName email department universityRollNo phoneNumber')
-    .sort({ role: 1, createdAt: 1 });
+  const club = await Club.findById(id);
+  if (!club) {
+    return next(new AppError('Club not found.', 404));
+  }
+
+  const now = new Date();
+  const isAdmin = req.user.role === ROLES.ADMIN;
+  const isHead = club.heads.some((h) => h.toString() === req.user._id.toString());
+
+  let isAuthorizedOrganizer = false;
+  if (!isAdmin && !isHead) {
+    const callerMembership = await ClubMembership.findOne({ clubId: club._id, userId: req.user._id });
+    if (
+      callerMembership &&
+      isClubActiveAndUnexpired(club, now) &&
+      isMembershipActiveAndUnexpired(callerMembership, now) &&
+      ['CLUB_HEAD', 'ORGANIZER'].includes(callerMembership.role)
+    ) {
+      isAuthorizedOrganizer = true;
+    }
+  }
+
+  if (!isAdmin && !isHead && !isAuthorizedOrganizer) {
+    return next(new AppError('Forbidden: You are not authorized to view private membership rosters for this club.', 403));
+  }
+
+  const query = { clubId: club._id };
+  if (status && status !== 'ALL') {
+    query.status = status;
+  }
+
+  if (search && String(search).trim()) {
+    const safeSearch = escapeRegex(String(search).trim().slice(0, 100));
+    const matchingUsers = await User.find({
+      $or: [
+        { fullName: { $regex: safeSearch, $options: 'i' } },
+        { email: { $regex: safeSearch, $options: 'i' } },
+        { universityRollNo: { $regex: safeSearch, $options: 'i' } }
+      ]
+    }).select('_id');
+
+    query.$or = [
+      { userId: { $in: matchingUsers.map((u) => u._id) } },
+      { designation: { $regex: safeSearch, $options: 'i' } }
+    ];
+  }
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
+  const skip = (pageNum - 1) * limitNum;
+
+  // Return strictly minimal fields — never passwordHash, OTP digests, sessions, or phone numbers
+  const userFieldSelect = isAdmin || isHead
+    ? 'fullName email department universityRollNo year section'
+    : 'fullName department';
+
+  const [members, total] = await Promise.all([
+    ClubMembership.find(query)
+      .populate('userId', userFieldSelect)
+      .populate('assignedEvents', 'title startDate status')
+      .sort({ role: 1, createdAt: 1 })
+      .skip(skip)
+      .limit(limitNum),
+    ClubMembership.countDocuments(query)
+  ]);
 
   res.status(200).json({
     success: true,
     count: members.length,
-    data: members
+    data: members,
+    pagination: {
+      currentPage: pageNum,
+      totalPages: Math.ceil(total / limitNum) || 1,
+      totalItems: total
+    }
+  });
+});
+
+/**
+ * Club Head / Admin: Update member role, designation, event scope, or expiry (GC-003, GC-011, GC-012)
+ */
+export const updateClubMember = catchAsync(async (req, res, next) => {
+  const club = req.club || (await authorizeClubManagement(req.user, req.params.id));
+  const { userId } = req.params;
+  const { role, designation, expiresAt, assignedEvents, permissions } = req.body;
+
+  const membership = await ClubMembership.findOne({ clubId: club._id, userId });
+  if (!membership) {
+    return next(new AppError('Club membership record not found.', 404));
+  }
+
+  if (membership.role === 'CLUB_HEAD' && req.user.role !== ROLES.ADMIN) {
+    return next(new AppError('Only campus administrators can alter a Club Head record.', 403));
+  }
+
+  if (role !== undefined) {
+    if (!['ORGANIZER', 'TEMP_ORGANIZER', 'VOLUNTEER'].includes(role)) {
+      return next(new AppError('Invalid member role. Must be ORGANIZER, TEMP_ORGANIZER, or VOLUNTEER.', 400));
+    }
+    membership.role = role;
+  }
+
+  if (designation !== undefined) membership.designation = String(designation).trim() || membership.designation;
+
+  if (expiresAt !== undefined) {
+    if (expiresAt === null || expiresAt === '') {
+      membership.expiresAt = undefined;
+    } else {
+      const parsed = new Date(expiresAt);
+      if (Number.isNaN(parsed.getTime())) {
+        return next(new AppError('Invalid expiration date.', 400));
+      }
+      membership.expiresAt = parsed;
+    }
+  }
+
+  if (Array.isArray(assignedEvents)) {
+    // Ensure assigned events belong to this club
+    const validEvents = await Event.find({
+      _id: { $in: assignedEvents },
+      clubRef: club._id
+    }).select('_id');
+    membership.assignedEvents = validEvents.map((e) => e._id);
+  }
+
+  if (Array.isArray(permissions)) {
+    membership.permissions = permissions;
+  }
+
+  await membership.save();
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: userId,
+    targetClubId: club._id,
+    category: 'MEMBERSHIP',
+    action: 'MEMBERSHIP_UPDATED',
+    scope: `CLUB:${club._id}`,
+    metadata: {
+      role: membership.role,
+      designation: membership.designation,
+      assignedEventsCount: membership.assignedEvents?.length || 0,
+      expiresAt: membership.expiresAt || null
+    }
+  });
+
+  res.status(200).json({
+    success: true,
+    message: 'Club member assignment updated successfully.',
+    data: membership
+  });
+});
+
+/**
+ * Club Head / Admin: Revoke a club member's organizing/volunteer permissions immediately (GC-011)
+ */
+export const revokeClubMember = catchAsync(async (req, res, next) => {
+  const club = req.club || (await authorizeClubManagement(req.user, req.params.id));
+  const { userId } = req.params;
+
+  const membership = await ClubMembership.findOne({ clubId: club._id, userId });
+  if (!membership) {
+    return next(new AppError('Club membership not found.', 404));
+  }
+
+  if (membership.role === 'CLUB_HEAD' && req.user.role !== ROLES.ADMIN) {
+    return next(new AppError('Only campus administrators can revoke an appointed Club Head.', 403));
+  }
+
+  membership.status = 'INACTIVE';
+  membership.revokedAt = new Date();
+  membership.revokedBy = req.user._id;
+  await membership.save();
+
+  await Notification.create({
+    recipientId: userId,
+    title: `Team Membership Ended: ${club.name}`,
+    message: `Your organizing/volunteer access for ${club.name} has been revoked.`,
+    type: 'ANNOUNCEMENT',
+    redirectUrl: '/student/dashboard'
+  });
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: userId,
+    targetClubId: club._id,
+    category: 'MEMBERSHIP',
+    action: 'MEMBERSHIP_REVOKED',
+    scope: `CLUB:${club._id}`,
+    metadata: { clubName: club.name, previousRole: membership.role }
+  });
+
+  res.status(200).json({
+    success: true,
+    message: 'Member permissions revoked immediately.'
+  });
+});
+
+/**
+ * Get all events for a specific club (including pending/draft/rejected) for Club Head & team view (GC-011)
+ */
+export const getClubEvents = catchAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const club = await Club.findById(id);
+  if (!club) {
+    return next(new AppError('Club not found.', 404));
+  }
+
+  const isAdmin = req.user.role === ROLES.ADMIN;
+  const isHead = club.heads.some((h) => h.toString() === req.user._id.toString());
+  const membership = await ClubMembership.findOne({ clubId: club._id, userId: req.user._id, status: 'ACTIVE' });
+  const activeMembership = isMembershipActiveAndUnexpired(membership);
+
+  if (!isAdmin && !isHead && !activeMembership) {
+    return next(new AppError('Forbidden: You are not an active member of this club.', 403));
+  }
+
+  const eventQuery = { clubRef: club._id };
+  if (!isAdmin && !isHead && membership) {
+    if (membership.role === 'VOLUNTEER') {
+      if (Array.isArray(membership.assignedEvents) && membership.assignedEvents.length > 0) {
+        eventQuery._id = { $in: membership.assignedEvents };
+      } else {
+        eventQuery.status = { $in: [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING, EVENT_STATUS.COMPLETED] };
+      }
+    } else if (Array.isArray(membership.assignedEvents) && membership.assignedEvents.length > 0) {
+      eventQuery._id = { $in: membership.assignedEvents };
+    }
+  }
+
+  const events = await Event.find(eventQuery)
+    .populate('venueRef', 'name block capacity')
+    .populate('organizerRef', 'fullName email department')
+    .sort({ createdAt: -1 });
+
+  res.status(200).json({
+    success: true,
+    count: events.length,
+    data: events
   });
 });

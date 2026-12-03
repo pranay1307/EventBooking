@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ClipboardList, Calendar, MapPin, CheckCircle, XCircle, Star, MessageSquare } from 'lucide-react';
+import { ClipboardList, CheckCircle, Star } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';
@@ -135,7 +135,15 @@ export const MyRegistrationsPage = () => {
                 {registrations.map((r) => {
                   const eventObj = r.eventId;
                   const isAttended = r.status === 'ATTENDED';
-                  const alreadyReviewed = eventObj && submittedEventIds.has(eventObj._id);
+                  const isEventCompleted =
+                    eventObj &&
+                    (eventObj.status === 'COMPLETED' ||
+                      (['APPROVED', 'ONGOING'].includes(eventObj.status) &&
+                        eventObj.endDate &&
+                        new Date() >= new Date(eventObj.endDate)));
+                  const alreadyReviewed = Boolean(
+                    r.hasSubmittedFeedback || (eventObj && submittedEventIds.has(eventObj._id))
+                  );
 
                   return (
                     <tr key={r._id} className="hover:bg-slate-50 transition-colors">
@@ -155,15 +163,24 @@ export const MyRegistrationsPage = () => {
                         )}
                       </td>
                       <td className="px-5 py-3.5 text-right space-x-2">
-                        {/* Feedback button for attended events (EN-008) */}
-                        {isAttended && eventObj && (
-                          <button
-                            onClick={() => handleOpenFeedback(eventObj)}
-                            className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 font-semibold text-[11px] transition-colors"
-                          >
-                            <Star className="w-3.5 h-3.5 text-amber-600 fill-amber-500" />
-                            <span>{alreadyReviewed ? 'Reviewed' : 'Give Feedback'}</span>
-                          </button>
+                        {/* Feedback button only for ATTENDED & COMPLETED events (EN-008, GC-014) */}
+                        {isAttended && eventObj && isEventCompleted && (
+                          alreadyReviewed ? (
+                            <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold text-[11px]">
+                              <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>
+                                Reviewed{r.existingFeedback?.rating ? ` (${r.existingFeedback.rating}/5)` : ''}
+                              </span>
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => handleOpenFeedback(eventObj)}
+                              className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 font-semibold text-[11px] transition-colors"
+                            >
+                              <Star className="w-3.5 h-3.5 text-amber-600 fill-amber-500" />
+                              <span>Give Feedback</span>
+                            </button>
+                          )
                         )}
                         <Link
                           to="/student/tickets"

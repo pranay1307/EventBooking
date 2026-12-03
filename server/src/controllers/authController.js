@@ -1,6 +1,8 @@
-﻿import crypto from 'crypto';
+import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
 import { getOrCreateCampusConfig } from '../models/CampusConfig.js';
+import { getUserCapabilities } from '../services/authorizationService.js';
 import { ROLES, OTP_CONFIG } from '../config/constants.js';
 import { config } from '../config/environment.js';
 import { AppError } from '../utils/appError.js';
@@ -69,7 +71,7 @@ const timingSafeDigestEqual = (digestA, digestB) => {
   return crypto.timingSafeEqual(Buffer.from(digestA, 'hex'), Buffer.from(digestB, 'hex'));
 };
 
-const formatUserResponse = (user) => ({
+const formatUserResponse = (user, capabilities = null) => ({
   id: user._id,
   fullName: user.fullName,
   email: user.email,
@@ -83,7 +85,8 @@ const formatUserResponse = (user) => ({
   isEmailVerified: user.isEmailVerified,
   profileComplete:
     user.role === ROLES.ADMIN ||
-    Boolean(user.fullName && user.email && user.universityRollNo && user.department && user.year && user.section && user.phoneNumber)
+    Boolean(user.fullName && user.email && user.universityRollNo && user.department && user.year && user.section && user.phoneNumber),
+  ...(capabilities ? { capabilities } : {})
 });
 
 export const register = catchAsync(async (req, res, next) => {
@@ -472,7 +475,10 @@ export const login = catchAsync(async (req, res, next) => {
   }
 
   const rawRefreshToken = generateRefreshToken();
-  const session = await createSession(user._id, rawRefreshToken, req);
+  const [session, capabilities] = await Promise.all([
+    createSession(user._id, rawRefreshToken, req),
+    getUserCapabilities(user)
+  ]);
   const accessToken = generateAccessToken(user, session._id);
 
   setRefreshTokenCookie(res, rawRefreshToken);
@@ -481,7 +487,7 @@ export const login = catchAsync(async (req, res, next) => {
     success: true,
     message: 'Login successful',
     data: {
-      user: formatUserResponse(user),
+      user: formatUserResponse(user, capabilities),
       accessToken
     }
   });
@@ -490,6 +496,7 @@ export const login = catchAsync(async (req, res, next) => {
 export const refreshToken = catchAsync(async (req, res) => {
   const oldRawToken = req.cookies.refreshToken;
   const { accessToken, refreshToken: newRawToken, user } = await rotateRefreshToken(oldRawToken, req);
+  const capabilities = await getUserCapabilities(user);
 
   setRefreshTokenCookie(res, newRawToken);
 
@@ -498,7 +505,7 @@ export const refreshToken = catchAsync(async (req, res) => {
     message: 'Token refreshed successfully',
     data: {
       accessToken,
-      user: formatUserResponse(user)
+      user: formatUserResponse(user, capabilities)
     }
   });
 });
@@ -518,10 +525,11 @@ export const logout = catchAsync(async (req, res) => {
 });
 
 export const getMe = catchAsync(async (req, res) => {
+  const capabilities = await getUserCapabilities(req.user);
   res.status(200).json({
     success: true,
     data: {
-      user: formatUserResponse(req.user)
+      user: formatUserResponse(req.user, capabilities)
     }
   });
 });
@@ -648,7 +656,7 @@ export const verifyPasswordResetOtp = catchAsync(async (req, res, next) => {
     '+passwordResetOtpDigest +passwordResetOtpChallengeId +passwordResetOtpExpires +passwordResetOtpAttempts'
   );
 
-  if (!user || !user.passwordResetOtpDigest || !user.passwordResetOtpChallengeId || !user.passwordResetOtpExpires) {
+  if (!user || !user.isActive || !user.passwordResetOtpDigest || !user.passwordResetOtpChallengeId || !user.passwordResetOtpExpires) {
     return next(new AppError('No active password reset code found. Please request a new code.', 400));
   }
 
@@ -672,30 +680,59 @@ export const verifyPasswordResetOtp = catchAsync(async (req, res, next) => {
   });
 
   if (!timingSafeDigestEqual(user.passwordResetOtpDigest, expectedDigest)) {
-    await User.updateOne({ _id: user._id }, { $inc: { passwordResetOtpAttempts: 1 } });
-    return next(new AppError('Incorrect verification code. Please check your inbox and try again.', 400));
+    const incremented = await User.findOneAndUpdate(
+      {
+        _id: user._id,
+        passwordResetOtpChallengeId: user.passwordResetOtpChallengeId
+      },
+      { $inc: { passwordResetOtpAttempts: 1 } },
+      { new: true }
+    ).select('+passwordResetOtpAttempts');
+
+    const attempts = incremented?.passwordResetOtpAttempts || (user.passwordResetOtpAttempts || 0) + 1;
+    if (attempts >= OTP_CONFIG.MAX_ATTEMPTS) {
+      await User.updateOne(
+        { _id: user._id },
+        { $unset: { passwordResetOtpDigest: '', passwordResetOtpChallengeId: '', passwordResetOtpExpires: '' } }
+      );
+      return next(new AppError('Incorrect verification code. Maximum attempts exceeded — please request a new code.', 400));
+    }
+
+    const remaining = OTP_CONFIG.MAX_ATTEMPTS - attempts;
+    return next(new AppError(`Incorrect verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`, 400));
   }
 
-  // Issue single-use purpose-bound reset authorization token (valid for 15 minutes)
+  // Atomically consume the OTP challenge and issue a single-use purpose-bound reset authorization (GC-008)
   const resetAuthToken = crypto.randomBytes(32).toString('hex');
   const hashedAuthToken = hashToken(resetAuthToken);
 
-  await User.updateOne(
-    { _id: user._id },
+  const consumed = await User.findOneAndUpdate(
+    {
+      _id: user._id,
+      isActive: true,
+      passwordResetOtpChallengeId: user.passwordResetOtpChallengeId,
+      passwordResetOtpDigest: expectedDigest,
+      passwordResetOtpExpires: { $gt: new Date() },
+      passwordResetOtpAttempts: { $lt: OTP_CONFIG.MAX_ATTEMPTS }
+    },
     {
       $set: {
         passwordResetAuthToken: hashedAuthToken,
         passwordResetAuthExpires: new Date(Date.now() + 15 * 60 * 1000)
       },
-      // Atomically unset OTP challenge to prevent reuse
       $unset: {
         passwordResetOtpDigest: '',
         passwordResetOtpChallengeId: '',
         passwordResetOtpExpires: '',
         passwordResetOtpAttempts: ''
       }
-    }
+    },
+    { new: true }
   );
+
+  if (!consumed) {
+    return next(new AppError('Verification code has already been consumed, expired, or superseded.', 409));
+  }
 
   res.status(200).json({
     success: true,
@@ -723,21 +760,30 @@ export const resetPassword = catchAsync(async (req, res, next) => {
     return next(new AppError(policyErr, 400));
   }
 
+  // Atomically consume reset authorization and replace password (GC-008)
   const hashedAuthToken = hashToken(resetAuthToken);
-  const user = await User.findOne({
-    email,
-    passwordResetAuthToken: hashedAuthToken,
-    passwordResetAuthExpires: { $gt: Date.now() }
-  });
+  const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+  const user = await User.findOneAndUpdate(
+    {
+      email,
+      isActive: true,
+      passwordResetAuthToken: hashedAuthToken,
+      passwordResetAuthExpires: { $gt: new Date() }
+    },
+    {
+      $set: { password: hashedPassword },
+      $unset: {
+        passwordResetAuthToken: '',
+        passwordResetAuthExpires: ''
+      }
+    },
+    { new: true }
+  );
 
   if (!user) {
-    return next(new AppError('Password reset authorization is invalid or has expired. Please restart recovery.', 400));
+    return next(new AppError('Password reset authorization is invalid, expired, or has already been used.', 400));
   }
-
-  user.password = newPassword;
-  user.passwordResetAuthToken = undefined;
-  user.passwordResetAuthExpires = undefined;
-  await user.save({ validateModifiedOnly: true });
 
   await revokeAllUserSessions(user._id);
   clearRefreshTokenCookie(res);

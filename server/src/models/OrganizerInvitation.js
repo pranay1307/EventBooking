@@ -19,13 +19,22 @@ const organizerInvitationSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['ORGANIZER', 'VOLUNTEER'],
+      enum: ['ORGANIZER', 'TEMP_ORGANIZER', 'VOLUNTEER'],
       default: 'ORGANIZER'
     },
     designation: {
       type: String,
       trim: true,
       default: 'Organizing Team'
+    },
+    assignedEvents: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Event'
+      }
+    ],
+    membershipExpiresAt: {
+      type: Date
     },
     tokenHash: {
       type: String,
@@ -35,6 +44,10 @@ const organizerInvitationSchema = new mongoose.Schema(
     expiresAt: {
       type: Date,
       required: true
+    },
+    lastSentAt: {
+      type: Date,
+      default: Date.now
     },
     status: {
       type: String,
@@ -48,6 +61,16 @@ const organizerInvitationSchema = new mongoose.Schema(
     },
     acceptedAt: {
       type: Date
+    },
+    declinedAt: {
+      type: Date
+    },
+    revokedAt: {
+      type: Date
+    },
+    revokedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
     }
   },
   {
@@ -55,8 +78,14 @@ const organizerInvitationSchema = new mongoose.Schema(
   }
 );
 
+organizerInvitationSchema.index(
+  { clubId: 1, invitedEmail: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: 'PENDING' }
+  }
+);
 organizerInvitationSchema.index({ clubId: 1, invitedEmail: 1, status: 1 });
 organizerInvitationSchema.index({ tokenHash: 1 });
-organizerInvitationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 }); // Optional TTL cleanup for stale records
 
 export const OrganizerInvitation = mongoose.model('OrganizerInvitation', organizerInvitationSchema);

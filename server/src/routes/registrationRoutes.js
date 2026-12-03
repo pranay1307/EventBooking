@@ -8,20 +8,19 @@ import {
   scanQRCode,
   manualCheckIn
 } from '../controllers/registrationController.js';
-import { verifyToken, authorizeRoles, requireVerifiedEmail } from '../middlewares/authMiddleware.js';
-import { checkEventOwnership, checkAttendancePermission } from '../middlewares/ownershipMiddleware.js';
-import { ROLES } from '../config/constants.js';
+import { verifyToken, requireVerifiedEmail } from '../middlewares/authMiddleware.js';
+import { checkEventAction, checkAttendancePermission } from '../middlewares/ownershipMiddleware.js';
 
 const router = express.Router();
 
-// Student-accessible routes
-router.post('/events/:eventId', verifyToken, authorizeRoles(ROLES.STUDENT, ROLES.ORGANIZER, ROLES.ADMIN), requireVerifiedEmail, registerForEvent);
-router.delete('/events/:eventId', verifyToken, authorizeRoles(ROLES.STUDENT, ROLES.ORGANIZER, ROLES.ADMIN), cancelRegistration);
+// Authenticated verified users (all roles retain student registration capability)
+router.post('/events/:eventId', verifyToken, requireVerifiedEmail, registerForEvent);
+router.delete('/events/:eventId', verifyToken, cancelRegistration);
 router.get('/my-passes', verifyToken, getMyPasses);
 
-// Organizer / Admin roster and live attendance routes
-router.get('/events/:eventId/roster', verifyToken, authorizeRoles(ROLES.ORGANIZER, ROLES.ADMIN), checkEventOwnership, getEventRoster);
-router.get('/events/:eventId/export-csv', verifyToken, authorizeRoles(ROLES.ORGANIZER, ROLES.ADMIN), checkEventOwnership, exportAttendeeCSV);
+// Scoped roster, export, and live attendance routes (GC-003)
+router.get('/events/:eventId/roster', verifyToken, checkEventAction('VIEW_ROSTER'), getEventRoster);
+router.get('/events/:eventId/export-csv', verifyToken, checkEventAction('EXPORT_CSV'), exportAttendeeCSV);
 router.post('/events/:eventId/scan-qr', verifyToken, checkAttendancePermission, scanQRCode);
 router.post('/events/:eventId/manual-checkin', verifyToken, checkAttendancePermission, manualCheckIn);
 

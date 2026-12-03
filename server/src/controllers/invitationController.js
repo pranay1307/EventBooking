@@ -1,56 +1,72 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import { OrganizerInvitation } from '../models/OrganizerInvitation.js';
 import { Club } from '../models/Club.js';
 import { ClubMembership } from '../models/ClubMembership.js';
 import { User } from '../models/User.js';
+import { Event } from '../models/Event.js';
 import { Notification } from '../models/Notification.js';
+import { recordAuditLog } from '../models/AuditLog.js';
+import {
+  authorizeClubManagement,
+  isClubActiveAndUnexpired,
+  isMembershipActiveAndUnexpired
+} from '../services/authorizationService.js';
 import { hashToken } from '../services/authService.js';
 import { dispatchInvitationEmail } from '../services/emailService.js';
 import { ROLES } from '../config/constants.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 
+const INVITATION_TTL_MS = 48 * 60 * 60 * 1000;
+
 /**
- * Send an invitation to join an organizing team or become an attendance volunteer (EN-F006)
+ * Send an invitation to join an organizing team or become an attendance volunteer (EN-F006, GC-009)
  */
 export const sendInvitation = catchAsync(async (req, res, next) => {
-  const { clubId, email, role, designation } = req.body;
+  const { clubId, email, role, designation, assignedEvents, membershipExpiresAt } = req.body;
 
   if (!clubId || !email) {
     return next(new AppError('Club ID and invitee email address are required.', 400));
   }
 
-  const cleanEmail = email.trim().toLowerCase();
-  const club = await Club.findById(clubId);
-  if (!club) {
-    return next(new AppError('Club or organizing team not found.', 404));
+  const cleanEmail = String(email).trim().toLowerCase();
+  const club = await authorizeClubManagement(req.user, clubId);
+
+  if (!isClubActiveAndUnexpired(club)) {
+    return next(new AppError('Cannot issue invitations for an inactive or expired organization.', 400));
   }
 
-  // Scoped authorization: Admin or appointed Club Head of this club
-  const isHead = club.heads.some((h) => h.toString() === req.user._id.toString());
-  if (req.user.role !== ROLES.ADMIN && !isHead) {
-    return next(new AppError('Forbidden: Only appointed Club Heads or Admins can issue invitations.', 403));
-  }
-
-  // Check if target user exists
   const targetUser = await User.findOne({ email: cleanEmail });
   if (targetUser && !targetUser.isActive) {
-    return next(new AppError('Suspended student accounts cannot be invited.', 400));
+    return next(new AppError('Suspended accounts cannot be invited.', 400));
+  }
+  if (targetUser && !targetUser.isEmailVerified) {
+    return next(new AppError('Only verified student/campus accounts can join organizing teams.', 400));
   }
 
-  // Check for existing active membership
   if (targetUser) {
     const existingMembership = await ClubMembership.findOne({
       clubId: club._id,
       userId: targetUser._id,
       status: 'ACTIVE'
     });
-    if (existingMembership) {
-      return next(new AppError('Student is already an active member of this organizing team.', 409));
+    if (isMembershipActiveAndUnexpired(existingMembership)) {
+      return next(new AppError('User is already an active member of this organizing team.', 409));
     }
   }
 
-  // Check for existing pending invitation
+  // Mark any stale timed-out PENDING invitations for this email+club as EXPIRED so a new one can be created
+  await OrganizerInvitation.updateMany(
+    {
+      clubId: club._id,
+      invitedEmail: cleanEmail,
+      status: 'PENDING',
+      expiresAt: { $lte: new Date() }
+    },
+    { $set: { status: 'EXPIRED' } }
+  );
+
   const existingPending = await OrganizerInvitation.findOne({
     clubId: club._id,
     invitedEmail: cleanEmail,
@@ -61,24 +77,49 @@ export const sendInvitation = catchAsync(async (req, res, next) => {
     return next(new AppError('An active pending invitation has already been issued to this email.', 409));
   }
 
-  // Generate 48-hour single-use invitation token
+  const allowedInviteRoles = ['ORGANIZER', 'TEMP_ORGANIZER', 'VOLUNTEER'];
+  const resolvedRole = allowedInviteRoles.includes(role) ? role : 'ORGANIZER';
+
+  let validatedEventIds = [];
+  if (Array.isArray(assignedEvents) && assignedEvents.length > 0) {
+    const evts = await Event.find({ _id: { $in: assignedEvents }, clubRef: club._id }).select('_id');
+    validatedEventIds = evts.map((e) => e._id);
+  }
+
+  let parsedMembershipExpiry;
+  if (membershipExpiresAt) {
+    parsedMembershipExpiry = new Date(membershipExpiresAt);
+    if (Number.isNaN(parsedMembershipExpiry.getTime()) || parsedMembershipExpiry <= new Date()) {
+      return next(new AppError('Membership expiration date must be in the future.', 400));
+    }
+  }
+
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashToken(rawToken);
-  const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + INVITATION_TTL_MS);
 
   const invitation = await OrganizerInvitation.create({
     clubId: club._id,
     invitedEmail: cleanEmail,
     invitedUserId: targetUser ? targetUser._id : undefined,
-    role: role === 'VOLUNTEER' ? 'VOLUNTEER' : 'ORGANIZER',
-    designation: designation ? designation.trim() : (role === 'VOLUNTEER' ? 'Attendance Volunteer' : 'Organizing Lead'),
+    role: resolvedRole,
+    designation:
+      designation?.trim() ||
+      (resolvedRole === 'VOLUNTEER'
+        ? 'Attendance Volunteer'
+        : resolvedRole === 'TEMP_ORGANIZER'
+        ? 'Temporary Event Organizer'
+        : 'Organizing Lead'),
+    assignedEvents: validatedEventIds,
+    membershipExpiresAt: parsedMembershipExpiry,
     tokenHash,
     expiresAt,
+    lastSentAt: now,
     status: 'PENDING',
     invitedBy: req.user._id
   });
 
-  // Create in-app notification if user is registered
   if (targetUser) {
     await Notification.create({
       recipientId: targetUser._id,
@@ -89,18 +130,31 @@ export const sendInvitation = catchAsync(async (req, res, next) => {
     });
   }
 
-  // Send invitation email via Nodemailer
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: targetUser?._id,
+    targetClubId: club._id,
+    category: 'INVITATION',
+    action: 'INVITATION_CREATED',
+    scope: `CLUB:${club._id}`,
+    metadata: {
+      invitedEmail: cleanEmail,
+      role: resolvedRole,
+      designation: invitation.designation,
+      expiresAt
+    }
+  });
+
   try {
     await dispatchInvitationEmail({
       email: cleanEmail,
       fullName: targetUser?.fullName,
       clubName: club.name,
       designation: invitation.designation,
-      inviterName: req.user.fullName,
-      token: rawToken
+      inviterName: req.user.fullName
     });
-  } catch (mailErr) {
-    // Non-fatal if email transport fails; in-app notification is active
+  } catch {
+    // Non-fatal if email transport encounters transient error
   }
 
   res.status(201).json({
@@ -119,22 +173,87 @@ export const sendInvitation = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Get pending invitations for a specific club (Club Head / Admin)
+ * Resend a pending or expired invitation safely with a fresh 48-hour token (GC-009)
+ */
+export const resendInvitation = catchAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const invitation = await OrganizerInvitation.findById(id).populate('clubId');
+  if (!invitation) {
+    return next(new AppError('Invitation not found.', 404));
+  }
+
+  await authorizeClubManagement(req.user, invitation.clubId);
+
+  if (!['PENDING', 'EXPIRED'].includes(invitation.status)) {
+    return next(new AppError(`Cannot resend invitation with status "${invitation.status}".`, 400));
+  }
+
+  const now = Date.now();
+  if (invitation.status === 'PENDING' && invitation.lastSentAt && now - new Date(invitation.lastSentAt).getTime() < 60000) {
+    return next(new AppError('Please wait 60 seconds before resending this invitation.', 429));
+  }
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  invitation.tokenHash = hashToken(rawToken);
+  invitation.status = 'PENDING';
+  invitation.expiresAt = new Date(now + INVITATION_TTL_MS);
+  invitation.lastSentAt = new Date(now);
+  await invitation.save();
+
+  const targetUser = await User.findOne({ email: invitation.invitedEmail });
+  if (targetUser) {
+    await Notification.create({
+      recipientId: targetUser._id,
+      title: `Invitation Reminder: ${invitation.clubId.name}`,
+      message: `${req.user.fullName} resent your invitation to join ${invitation.clubId.name} as ${invitation.designation}.`,
+      type: 'ANNOUNCEMENT',
+      redirectUrl: '/student/profile'
+    });
+  }
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: targetUser?._id,
+    targetClubId: invitation.clubId._id,
+    category: 'INVITATION',
+    action: 'INVITATION_RESENT',
+    scope: `CLUB:${invitation.clubId._id}`,
+    metadata: { invitedEmail: invitation.invitedEmail, expiresAt: invitation.expiresAt }
+  });
+
+  try {
+    await dispatchInvitationEmail({
+      email: invitation.invitedEmail,
+      fullName: targetUser?.fullName,
+      clubName: invitation.clubId.name,
+      designation: invitation.designation,
+      inviterName: req.user.fullName
+    });
+  } catch {
+    // Non-fatal
+  }
+
+  res.status(200).json({
+    success: true,
+    message: `Invitation resent to ${invitation.invitedEmail}. Valid for 48 hours.`,
+    data: invitation
+  });
+});
+
+/**
+ * Get invitations for a specific club (Club Head / Admin)
  */
 export const getClubInvitations = catchAsync(async (req, res, next) => {
   const { clubId } = req.params;
+  const club = await authorizeClubManagement(req.user, clubId);
 
-  const club = await Club.findById(clubId);
-  if (!club) {
-    return next(new AppError('Club not found.', 404));
-  }
+  // Lazy-expire stale pending invitations on read for clean visibility
+  await OrganizerInvitation.updateMany(
+    { clubId: club._id, status: 'PENDING', expiresAt: { $lte: new Date() } },
+    { $set: { status: 'EXPIRED' } }
+  );
 
-  const isHead = club.heads.some((h) => h.toString() === req.user._id.toString());
-  if (req.user.role !== ROLES.ADMIN && !isHead) {
-    return next(new AppError('Forbidden: Access restricted to authorized Club Heads.', 403));
-  }
-
-  const invitations = await OrganizerInvitation.find({ clubId })
+  const invitations = await OrganizerInvitation.find({ clubId: club._id })
     .populate('invitedBy', 'fullName email')
     .sort({ createdAt: -1 });
 
@@ -146,7 +265,7 @@ export const getClubInvitations = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Get pending invitations for the logged-in student (EN-F006)
+ * Get pending invitations for the logged-in user (EN-F006)
  */
 export const getMyInvitations = catchAsync(async (req, res) => {
   const invitations = await OrganizerInvitation.find({
@@ -154,7 +273,7 @@ export const getMyInvitations = catchAsync(async (req, res) => {
     status: 'PENDING',
     expiresAt: { $gt: new Date() }
   })
-    .populate('clubId', 'name slug logoUrl description organizationType')
+    .populate('clubId', 'name slug logoUrl description organizationType status validUntil')
     .populate('invitedBy', 'fullName email')
     .sort({ createdAt: -1 });
 
@@ -165,79 +284,197 @@ export const getMyInvitations = catchAsync(async (req, res) => {
 });
 
 /**
- * Student: Accept an invitation to activate organizing / volunteer membership (EN-F006)
+ * Atomic, Transactional Invitation Acceptance (GC-009, EN-F006)
+ * Preserves existing Student institutional role & capabilities (GC-006).
  */
 export const acceptInvitation = catchAsync(async (req, res, next) => {
   const { id } = req.params;
 
-  const invitation = await OrganizerInvitation.findById(id).populate('clubId');
-  if (!invitation) {
-    return next(new AppError('Invitation not found.', 404));
+  if (!req.user.isEmailVerified) {
+    return next(new AppError('Please verify your college email before accepting invitations.', 403));
   }
 
-  if (invitation.invitedEmail.toLowerCase() !== req.user.email.toLowerCase()) {
-    return next(new AppError('Forbidden: You can only accept invitations issued to your verified account.', 403));
+  const now = new Date();
+  const session = await mongoose.startSession();
+  let clubDoc = null;
+  let acceptedInvitation = null;
+
+  try {
+    await session.withTransaction(async () => {
+      // 1. Atomically claim the PENDING unexpired invitation matching the caller's verified email
+      const claimed = await OrganizerInvitation.findOneAndUpdate(
+        {
+          _id: id,
+          invitedEmail: req.user.email.toLowerCase(),
+          status: 'PENDING',
+          expiresAt: { $gt: now }
+        },
+        {
+          $set: {
+            status: 'ACCEPTED',
+            acceptedAt: now,
+            invitedUserId: req.user._id
+          }
+        },
+        { session, new: true }
+      );
+
+      if (!claimed) {
+        const existing = await OrganizerInvitation.findById(id).session(session);
+        if (!existing) {
+          throw new AppError('Invitation not found.', 404);
+        }
+        if (existing.invitedEmail.toLowerCase() !== req.user.email.toLowerCase()) {
+          throw new AppError('Forbidden: You can only accept invitations issued to your verified account.', 403);
+        }
+        if (existing.status === 'PENDING' && new Date(existing.expiresAt) <= now) {
+          await OrganizerInvitation.updateOne(
+            { _id: existing._id, status: 'PENDING' },
+            { $set: { status: 'EXPIRED' } },
+            { session }
+          );
+          throw new AppError('This invitation has expired.', 400);
+        }
+        throw new AppError(`This invitation cannot be accepted (current status: ${existing.status}).`, 409);
+      }
+
+      // 2. Verify club/team is active and unexpired
+      const club = await Club.findById(claimed.clubId).session(session);
+      if (!isClubActiveAndUnexpired(club, now)) {
+        throw new AppError('The inviting club or temporary organizing team is no longer active.', 400);
+      }
+
+      // 3. Verify inviter still retains Club Head or Admin authority
+      const inviter = await User.findById(claimed.invitedBy).session(session);
+      const inviterStillAuthorized =
+        inviter &&
+        inviter.isActive &&
+        (inviter.role === ROLES.ADMIN || club.heads.some((h) => h.toString() === inviter._id.toString()));
+
+      if (!inviterStillAuthorized) {
+        throw new AppError('Inviter no longer holds leadership authority for this club. Please request a fresh invitation.', 403);
+      }
+
+      // 4. Prevent duplicate active memberships & upsert atomically inside transaction
+      const existingActive = await ClubMembership.findOne({
+        clubId: club._id,
+        userId: req.user._id,
+        status: 'ACTIVE'
+      }).session(session);
+
+      if (isMembershipActiveAndUnexpired(existingActive, now)) {
+        throw new AppError('You are already an active member of this club.', 409);
+      }
+
+      const effectiveExpiry =
+        claimed.membershipExpiresAt ||
+        (club.organizationType === 'TEMPORARY_TEAM' ? club.validUntil : undefined);
+
+      await ClubMembership.findOneAndUpdate(
+        { clubId: club._id, userId: req.user._id },
+        {
+          $set: {
+            role: claimed.role,
+            designation: claimed.designation,
+            assignedEvents: claimed.assignedEvents || [],
+            expiresAt: effectiveExpiry,
+            status: 'ACTIVE',
+            assignedBy: claimed.invitedBy
+          },
+          $unset: { revokedAt: '', revokedBy: '' }
+        },
+        { upsert: true, new: true, session }
+      );
+
+      // NOTE (GC-006): Do NOT overwrite req.user.role — keep Student capabilities intact!
+      clubDoc = club;
+      acceptedInvitation = claimed;
+    });
+  } finally {
+    await session.endSession();
   }
 
-  if (invitation.status !== 'PENDING' || new Date() > new Date(invitation.expiresAt)) {
-    return next(new AppError('This invitation has expired or has already been resolved.', 400));
-  }
-
-  // Atomically update invitation status
-  invitation.status = 'ACCEPTED';
-  invitation.acceptedAt = new Date();
-  invitation.invitedUserId = req.user._id;
-  await invitation.save();
-
-  // Create or update ClubMembership
-  await ClubMembership.findOneAndUpdate(
-    { clubId: invitation.clubId._id, userId: req.user._id },
-    {
-      role: invitation.role,
-      designation: invitation.designation,
-      status: 'ACTIVE',
-      assignedBy: invitation.invitedBy
-    },
-    { upsert: true, new: true }
-  );
-
-  // If user has Student role, promote to Organizer so they can view the Organizer portal
-  if (req.user.role === ROLES.STUDENT && invitation.role === 'ORGANIZER') {
-    await User.findByIdAndUpdate(req.user._id, { role: ROLES.ORGANIZER });
-  }
-
-  // Notify the inviter
-  await Notification.create({
-    recipientId: invitation.invitedBy,
-    title: `Invitation Accepted: ${invitation.clubId.name}`,
-    message: `${req.user.fullName} accepted your invitation to join as ${invitation.designation}.`,
-    type: 'ANNOUNCEMENT',
-    redirectUrl: `/organizer/dashboard`
-  });
+  // Side-effect notification & audit logs outside transaction
+  await Promise.all([
+    Notification.create({
+      recipientId: acceptedInvitation.invitedBy,
+      title: `Invitation Accepted: ${clubDoc.name}`,
+      message: `${req.user.fullName} accepted your invitation to join as ${acceptedInvitation.designation}.`,
+      type: 'ANNOUNCEMENT',
+      redirectUrl: '/club-head/dashboard'
+    }),
+    recordAuditLog({
+      actorId: req.user._id,
+      targetUserId: req.user._id,
+      targetClubId: clubDoc._id,
+      category: 'INVITATION',
+      action: 'INVITATION_ACCEPTED',
+      scope: `CLUB:${clubDoc._id}`,
+      metadata: {
+        role: acceptedInvitation.role,
+        designation: acceptedInvitation.designation
+      }
+    }),
+    recordAuditLog({
+      actorId: acceptedInvitation.invitedBy,
+      targetUserId: req.user._id,
+      targetClubId: clubDoc._id,
+      category: 'MEMBERSHIP',
+      action: 'MEMBERSHIP_GRANTED',
+      scope: `CLUB:${clubDoc._id}`,
+      metadata: {
+        role: acceptedInvitation.role,
+        viaInvitationId: acceptedInvitation._id
+      }
+    })
+  ]);
 
   res.status(200).json({
     success: true,
-    message: `Congratulations! You are now an active member of ${invitation.clubId.name}.`
+    message: `Congratulations! You are now an active ${acceptedInvitation.designation} in ${clubDoc.name}.`
   });
 });
 
 /**
- * Student: Decline an invitation
+ * Student: Decline an invitation atomically
  */
 export const declineInvitation = catchAsync(async (req, res, next) => {
   const { id } = req.params;
 
-  const invitation = await OrganizerInvitation.findById(id);
-  if (!invitation) {
-    return next(new AppError('Invitation not found.', 404));
+  const updated = await OrganizerInvitation.findOneAndUpdate(
+    {
+      _id: id,
+      invitedEmail: req.user.email.toLowerCase(),
+      status: 'PENDING'
+    },
+    {
+      $set: {
+        status: 'DECLINED',
+        declinedAt: new Date(),
+        invitedUserId: req.user._id
+      }
+    },
+    { new: true }
+  );
+
+  if (!updated) {
+    const existing = await OrganizerInvitation.findById(id);
+    if (!existing) return next(new AppError('Invitation not found.', 404));
+    if (existing.invitedEmail.toLowerCase() !== req.user.email.toLowerCase()) {
+      return next(new AppError('Forbidden: You can only resolve your own invitations.', 403));
+    }
+    return next(new AppError(`Cannot decline invitation with status "${existing.status}".`, 400));
   }
 
-  if (invitation.invitedEmail.toLowerCase() !== req.user.email.toLowerCase()) {
-    return next(new AppError('Forbidden: You can only resolve your own invitations.', 403));
-  }
-
-  invitation.status = 'DECLINED';
-  await invitation.save();
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: req.user._id,
+    targetClubId: updated.clubId,
+    category: 'INVITATION',
+    action: 'INVITATION_DECLINED',
+    scope: `CLUB:${updated.clubId}`,
+    metadata: { invitedEmail: updated.invitedEmail }
+  });
 
   res.status(200).json({
     success: true,
@@ -246,7 +483,7 @@ export const declineInvitation = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Club Head / Admin: Revoke a pending invitation
+ * Club Head / Admin: Revoke a pending invitation atomically
  */
 export const revokeInvitation = catchAsync(async (req, res, next) => {
   const { id } = req.params;
@@ -256,13 +493,32 @@ export const revokeInvitation = catchAsync(async (req, res, next) => {
     return next(new AppError('Invitation not found.', 404));
   }
 
-  const isHead = invitation.clubId.heads.some((h) => h.toString() === req.user._id.toString());
-  if (req.user.role !== ROLES.ADMIN && !isHead) {
-    return next(new AppError('Forbidden: You do not have permission to revoke this invitation.', 403));
+  await authorizeClubManagement(req.user, invitation.clubId);
+
+  const revoked = await OrganizerInvitation.findOneAndUpdate(
+    { _id: id, status: 'PENDING' },
+    {
+      $set: {
+        status: 'REVOKED',
+        revokedAt: new Date(),
+        revokedBy: req.user._id
+      }
+    },
+    { new: true }
+  );
+
+  if (!revoked) {
+    return next(new AppError(`Only pending invitations can be revoked (current status: ${invitation.status}).`, 400));
   }
 
-  invitation.status = 'REVOKED';
-  await invitation.save();
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetClubId: invitation.clubId._id,
+    category: 'INVITATION',
+    action: 'INVITATION_REVOKED',
+    scope: `CLUB:${invitation.clubId._id}`,
+    metadata: { invitedEmail: invitation.invitedEmail }
+  });
 
   res.status(200).json({
     success: true,

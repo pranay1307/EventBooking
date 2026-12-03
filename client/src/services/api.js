@@ -8,6 +8,40 @@ export const setAccessToken = (token) => {
 
 export const getAccessToken = () => inMemoryToken;
 
+// Cross-tab auth synchronization (GC-007): coordinates logout across tabs without storing tokens in localStorage
+let authChannel = null;
+const authSyncListeners = new Set();
+
+if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+  try {
+    authChannel = new BroadcastChannel('eventnest_auth_sync');
+    authChannel.onmessage = (event) => {
+      if (!event?.data?.type) return;
+      if (event.data.type === 'LOGOUT') {
+        setAccessToken(null);
+      }
+      authSyncListeners.forEach((cb) => cb(event.data));
+    };
+  } catch {
+    authChannel = null;
+  }
+}
+
+export const broadcastAuthEvent = (type, payload = {}) => {
+  try {
+    if (authChannel) {
+      authChannel.postMessage({ type, ...payload });
+    }
+  } catch {
+    // Ignore channel errors in restricted contexts
+  }
+};
+
+export const subscribeAuthSync = (listener) => {
+  authSyncListeners.add(listener);
+  return () => authSyncListeners.delete(listener);
+};
+
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api/v1',
   withCredentials: true,
@@ -21,6 +55,17 @@ const api = axios.create({
 // Centralized single-flight token refresh mechanism (EN-001A)
 let activeRefreshPromise = null;
 
+const performSingleRefreshCall = async () => {
+  const response = await api.post('/auth/refresh-token');
+  const newToken = response.data?.data?.accessToken;
+  const user = response.data?.data?.user || null;
+  if (!newToken) {
+    throw new Error('No access token in refresh response');
+  }
+  setAccessToken(newToken);
+  return { accessToken: newToken, user };
+};
+
 export const requestTokenRefresh = async () => {
   if (activeRefreshPromise) {
     return activeRefreshPromise;
@@ -28,34 +73,27 @@ export const requestTokenRefresh = async () => {
 
   activeRefreshPromise = (async () => {
     try {
-      const response = await api.post('/auth/refresh-token');
-      const newToken = response.data?.data?.accessToken;
-      const user = response.data?.data?.user;
-      if (!newToken) {
-        throw new Error('No access token in refresh response');
-      }
-      setAccessToken(newToken);
-      return { accessToken: newToken, user };
+      return await performSingleRefreshCall();
     } catch (err) {
-      // Grace window conflict handling (409): another concurrent request may have already acquired the token
       if (err.response?.status === 409 && inMemoryToken) {
         return { accessToken: inMemoryToken, user: null };
       }
-      // If 409 and no token yet, attempt one short backoff retry before failing
+
+      // Bounded backoff recovery if another tab/request hit the 5-second rotation grace window
       if (err.response?.status === 409) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        try {
-          const retryRes = await api.post('/auth/refresh-token');
-          const newToken = retryRes.data?.data?.accessToken;
-          const user = retryRes.data?.data?.user;
-          if (newToken) {
-            setAccessToken(newToken);
-            return { accessToken: newToken, user };
+        for (const delayMs of [180, 350]) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          try {
+            return await performSingleRefreshCall();
+          } catch (retryErr) {
+            if (retryErr.response?.status !== 409) {
+              setAccessToken(null);
+              throw retryErr;
+            }
           }
-        } catch {
-          // Fall through to throw original rejection
         }
       }
+
       setAccessToken(null);
       throw err;
     } finally {
@@ -86,6 +124,7 @@ const NON_REFRESHABLE_PATHS = [
   '/auth/refresh-token',
   '/auth/logout',
   '/auth/forgot-password',
+  '/auth/verify-reset-otp',
   '/auth/reset-password'
 ];
 

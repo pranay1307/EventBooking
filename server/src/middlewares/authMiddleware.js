@@ -2,6 +2,8 @@ import jwt from 'jsonwebtoken';
 import { config } from '../config/environment.js';
 import { User } from '../models/User.js';
 import { Session } from '../models/Session.js';
+import { ROLES } from '../config/constants.js';
+import { getUserCapabilities } from '../services/authorizationService.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 
@@ -70,3 +72,37 @@ export const requireVerifiedEmail = (req, res, next) => {
   }
   next();
 };
+
+/**
+ * Capability-aware guard: allows Admin, institutional Organizer, or users with an active
+ * unexpired Club Head / Club Organizer / Temp Event Organizer capability.
+ * Explicitly blocks plain Students and pure Attendance Volunteers (GC-003, GC-006).
+ */
+export const requireOrganizerCapability = catchAsync(async (req, res, next) => {
+  if (req.user.role === ROLES.ADMIN || req.user.role === ROLES.ORGANIZER) {
+    return next();
+  }
+  const caps = await getUserCapabilities(req.user);
+  req.capabilities = caps;
+  if (caps.canAccessOrganizerPortal) {
+    return next();
+  }
+  return next(
+    new AppError('Forbidden: Organizer or Club Head capability is required for this resource.', 403)
+  );
+});
+
+/**
+ * Capability-aware guard: allows Admin or active unexpired Club Heads (GC-005, GC-006).
+ */
+export const requireClubHeadCapability = catchAsync(async (req, res, next) => {
+  if (req.user.role === ROLES.ADMIN) {
+    return next();
+  }
+  const caps = await getUserCapabilities(req.user);
+  req.capabilities = caps;
+  if (caps.canAccessClubHeadPortal) {
+    return next();
+  }
+  return next(new AppError('Forbidden: Club Head privileges are required for this action.', 403));
+});

@@ -5,10 +5,10 @@ import {
   getMyInvitations,
   acceptInvitation,
   declineInvitation,
-  revokeInvitation
+  revokeInvitation,
+  resendInvitation
 } from '../controllers/invitationController.js';
-import { verifyToken, authorizeRoles } from '../middlewares/authMiddleware.js';
-import { ROLES } from '../config/constants.js';
+import { verifyToken, requireClubHeadCapability } from '../middlewares/authMiddleware.js';
 
 const router = express.Router();
 
@@ -19,9 +19,10 @@ router.get('/my', getMyInvitations);
 router.post('/:id/accept', acceptInvitation);
 router.post('/:id/decline', declineInvitation);
 
-// Club Head / Admin management
-router.post('/', authorizeRoles(ROLES.ORGANIZER, ROLES.ADMIN), sendInvitation);
-router.get('/club/:clubId', authorizeRoles(ROLES.ORGANIZER, ROLES.ADMIN), getClubInvitations);
-router.delete('/:id', authorizeRoles(ROLES.ORGANIZER, ROLES.ADMIN), revokeInvitation);
+// Club Head / Admin management (scoped club head check enforced in controller)
+router.post('/', requireClubHeadCapability, sendInvitation);
+router.get('/club/:clubId', requireClubHeadCapability, getClubInvitations);
+router.post('/:id/resend', requireClubHeadCapability, resendInvitation);
+router.delete('/:id', requireClubHeadCapability, revokeInvitation);
 
 export default router;

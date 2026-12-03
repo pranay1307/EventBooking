@@ -1,13 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Users,
   Plus,
   Shield,
   Search,
   Building,
-  Calendar,
-  AlertCircle,
-  CheckCircle2,
   Trash2,
   Edit2,
   Power
@@ -31,6 +27,7 @@ export const ClubManagementPage = () => {
   const [formData, setFormData] = useState({
     name: '',
     logoUrl: '',
+    logoPublicId: '',
     description: '',
     organizationType: 'CLUB',
     scope: 'CAMPUS',
@@ -70,6 +67,7 @@ export const ClubManagementPage = () => {
     setFormData({
       name: '',
       logoUrl: '',
+      logoPublicId: '',
       description: '',
       organizationType: 'CLUB',
       scope: 'CAMPUS',
@@ -88,6 +86,7 @@ export const ClubManagementPage = () => {
     setFormData({
       name: club.name,
       logoUrl: club.logoUrl || '',
+      logoPublicId: club.logoPublicId || '',
       description: club.description,
       organizationType: club.organizationType,
       scope: club.scope,
@@ -108,7 +107,8 @@ export const ClubManagementPage = () => {
 
     const payload = {
       name: formData.name.trim(),
-      logoUrl: formData.logoUrl.trim() || undefined,
+      logoUrl: formData.logoUrl.trim(),
+      logoPublicId: formData.logoPublicId || '',
       description: formData.description.trim(),
       organizationType: formData.organizationType,
       scope: formData.scope,
@@ -381,7 +381,11 @@ export const ClubManagementPage = () => {
             <ImageUpload
               label="Club / Society Logo (Optional)"
               value={formData.logoUrl}
-              onChange={(url) => setFormData((prev) => ({ ...prev, logoUrl: url }))}
+              publicId={formData.logoPublicId}
+              uploadContext={editingClub ? { clubId: editingClub._id } : {}}
+              onChange={(url, publicId) =>
+                setFormData((prev) => ({ ...prev, logoUrl: url, logoPublicId: publicId || '' }))
+              }
               type="club-logo"
               maxSizeMB={2}
               helperText="Upload official club emblem/logo. Max 2 MB."

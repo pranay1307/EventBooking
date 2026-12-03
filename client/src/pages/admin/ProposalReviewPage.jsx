@@ -192,7 +192,7 @@ export const ProposalReviewPage = () => {
                     <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2 text-xs text-red-800">
                       <AlertTriangle className="w-4 h-4 text-academic-error flex-shrink-0 mt-0.5" />
                       <div>
-                        <strong className="font-bold">Schedule Overlap Detected:</strong> Another active event is scheduled in {proposal.venueRef?.name} during this requested interval. Approval will be rejected by optimistic concurrency control unless resolved.
+                        <strong className="font-bold">Schedule Overlap Detected:</strong> Another active event is scheduled in {proposal.venueRef?.name} during this requested time slot. Please choose another time or venue before approving.
                       </div>
                     </div>
                   )}

@@ -1,16 +1,54 @@
 import React, { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { useAuth } from '../../context/AuthContext.jsx';
+import {
+  useAuth,
+  LAST_DASHBOARD_KEY,
+  deriveCapabilityFlags,
+  getDefaultDashboardForUser
+} from '../../context/AuthContext.jsx';
 
-export const ProtectedRoute = ({ children, allowedRoles }) => {
+const TOP_LEVEL_DASHBOARDS = [
+  '/student/dashboard',
+  '/organizer/dashboard',
+  '/club-head/dashboard',
+  '/organizer/clubs',
+  '/admin/dashboard'
+];
+
+export const ProtectedRoute = ({ children, allowedRoles, requiredCapability }) => {
   const { user, loading } = useAuth();
   const location = useLocation();
 
-  useEffect(() => {
-    if (user && location.pathname.includes('/dashboard')) {
-      localStorage.setItem('eventnest_last_dashboard', location.pathname);
+  const flags = deriveCapabilityFlags(user);
+
+  let isAuthorized = false;
+  if (user) {
+    if (requiredCapability === 'admin') {
+      isAuthorized = flags.isAdmin;
+    } else if (requiredCapability === 'clubHead') {
+      isAuthorized = flags.isClubHead;
+    } else if (requiredCapability === 'organizer') {
+      isAuthorized = flags.isOrganizer;
+    } else if (requiredCapability === 'scanner') {
+      isAuthorized = flags.isScannerAuthorized;
+    } else if (requiredCapability === 'student') {
+      isAuthorized = true;
+    } else if (allowedRoles) {
+      isAuthorized =
+        flags.isAdmin ||
+        allowedRoles.includes(user.role) ||
+        (allowedRoles.includes('Organizer') && flags.isOrganizer) ||
+        (allowedRoles.includes('ClubHead') && flags.isClubHead);
+    } else {
+      isAuthorized = true;
     }
-  }, [user, location.pathname]);
+  }
+
+  useEffect(() => {
+    if (user && isAuthorized && TOP_LEVEL_DASHBOARDS.includes(location.pathname)) {
+      localStorage.setItem(LAST_DASHBOARD_KEY, location.pathname);
+    }
+  }, [user, isAuthorized, location.pathname]);
 
   if (loading) {
     return (
@@ -25,22 +63,8 @@ export const ProtectedRoute = ({ children, allowedRoles }) => {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // Institutional Admins have global access to all dashboards
-  const isAuthorized =
-    !allowedRoles ||
-    user.role === 'Admin' ||
-    allowedRoles.includes(user.role) ||
-    (allowedRoles.includes('Organizer') && user.role === 'ClubHead');
-
   if (!isAuthorized) {
-    // Redirect user to their own authorized dashboard (EN-001C)
-    if (user.role === 'Admin') {
-      return <Navigate to="/admin/dashboard" replace />;
-    } else if (user.role === 'Organizer' || user.role === 'ClubHead') {
-      return <Navigate to="/organizer/dashboard" replace />;
-    } else {
-      return <Navigate to="/student/dashboard" replace />;
-    }
+    return <Navigate to={getDefaultDashboardForUser(user)} replace />;
   }
 
   return children;

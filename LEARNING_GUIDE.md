@@ -1,4 +1,4 @@
-﻿# EventNest — Comprehensive Engineering Learning & SDE-1 Interview Guide
+# EventNest — Comprehensive Engineering Learning & SDE-1 Interview Guide
 
 > Designed for Master of Computer Applications (MCA) students and Software Engineer (SDE-1) candidates. Every explanation in this guide maps directly to real source files in this repository.
 
@@ -25,8 +25,8 @@ Express Pipeline (server/src/app.js)
    ├── 3. noSqlSanitize() (strips keys starting with $ or containing .)
    ├── 4. verifyCsrfHeader() (server/src/middlewares/csrfMiddleware.js)
    ├── 5. apiLimiter / authLimiter / otpVerifyIpLimiter (rateLimiter.js)
-   ├── 6. verifyToken() + authorizeRoles() (authMiddleware.js)
-   ├── 7. checkEventOwnership() (ownershipMiddleware.js)
+   ├── 6. verifyToken() + capability/role guards (authMiddleware.js)
+   ├── 7. checkEventAction() / checkClubOwnership() (ownershipMiddleware.js -> authorizationService.js)
    └── 8. Controller -> Service / Mongoose Transaction -> errorHandler()
 ```
 
@@ -35,14 +35,14 @@ Express Pipeline (server/src/app.js)
 ## 2. React Frontend Architecture
 
 - **Global Contexts (`client/src/context/`):**
-  - `ConfigContext.jsx`: Fetches institutional configuration dynamically from `GET /api/v1/config/public` (`campusName`, `allowedEmailDomains`, `departments`, `academicYears`, `sections`, `eventCategories`, `contactInfo`), eliminating hardcoded institutional strings.
-  - `AuthContext.jsx`: Rehydrates user session silently on mount via `/auth/refresh-token` cookie, stores short-lived access tokens strictly in JavaScript memory (`inMemoryToken` in `api.js`—never `localStorage`), and exposes `login`, `register`, `logout`, and `refreshUser`.
-- **Route Guards (`ProtectedRoute.jsx`):** Checks auth rehydration loading state, redirects guests to `/login` preserving `from` location, and redirects unauthorized roles to their respective dashboard.
+  - `ConfigContext.jsx`: Fetches institutional configuration dynamically from `GET /api/v1/config/public` (`campusName`, `branding`, `allowedEmailDomains`, `courses`, `departments`, `academicYears`, `sections`, `eventCategories`, `eligibilityRules`, `contactInfo`), eliminating hardcoded institutional strings.
+  - `AuthContext.jsx`: Rehydrates user session silently via single-flight `/auth/refresh-token` cookie, stores short-lived access tokens strictly in JavaScript memory (`inMemoryToken` in `api.js`), tracks scoped `capabilities` (`canAccessOrganizerStudio`, `canAccessClubHeadDashboard`, `canAccessVolunteerScanner`, `canAccessAdminPanel`), syncs across tabs via `BroadcastChannel`, and remembers last active portal (`eventnest_last_dashboard`).
+- **Route Guards (`ProtectedRoute.jsx`):** Checks `isInitializing`, redirects guests to `/login` preserving `from` location, and enforces `allowedRoles` and `requiredCapability` without stripping Student access.
 - **Role Portals (`client/src/pages/`):**
   - `public/`: `HomePage`, `EventDirectoryPage`, `EventDetailPage`, `RegisterPage`, `VerifyEmailPage`, `LoginPage`, `ForgotPasswordPage`, `ResetPasswordPage`, `AboutPage`, `ContactPage`, `NotFoundPage`.
-  - `student/`: `StudentDashboard`, `MyTicketsPage`, `MyRegistrationsPage`, `StudentProfilePage`.
-  - `organizer/`: `OrganizerDashboard`, `CreateEventPage`, `EditEventPage`, `ManageEventsPage`, `EventRosterPage`, `GateScannerPage`.
-  - `admin/`: `AdminDashboard`, `ProposalReviewPage`, `UserManagementPage`, `VenueManagementPage`, `InstitutionalAnalyticsPage`, `AuditLogsPage`.
+  - `student/`: `StudentDashboard`, `MyTicketsPage`, `MyRegistrationsPage`, `StudentProfilePage`, `NotificationsPage`.
+  - `organizer/`: `OrganizerDashboard`, `ClubHeadDashboard` (`/club-head/dashboard`), `ScannerHubPage` (`/organizer/scanner`), `CreateEventPage`, `EditEventPage`, `ManageEventsPage`, `EventRosterPage`, `GateScannerPage`.
+  - `admin/`: `AdminDashboard`, `ProposalReviewPage`, `ClubManagementPage`, `UserManagementPage`, `VenueManagementPage`, `InstitutionalAnalyticsPage`, `AuditLogsPage`.
 
 ---
 

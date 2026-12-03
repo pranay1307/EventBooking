@@ -178,7 +178,15 @@ describe('API Integration: Transactional Registration Concurrency, QR Gate Scann
     assert.equal(csvRes.status, 200);
     assert.ok(csvRes.data.includes("'=HYPERLINK"), 'Leading = must be neutralized with leading single quote');
 
-    // 8. Attendee feedback + non-attendee rejection + Live Admin & Organizer analytics
+    // 8. Completed-event attendee feedback + ongoing rejection + non-attendee rejection + Live Admin & Organizer analytics
+    const fbOngoing = await sClients[0].post(`/feedback/events/${event._id}`, { rating: 5, comment: 'Too early!' });
+    assert.equal(fbOngoing.status, 400);
+
+    await Event.findByIdAndUpdate(event._id, {
+      status: EVENT_STATUS.COMPLETED,
+      endDate: new Date(Date.now() - 1000)
+    });
+
     const fbOk = await sClients[0].post(`/feedback/events/${event._id}`, { rating: 5, comment: 'Well run workshop!' });
     assert.equal(fbOk.status, 201);
     const nonAttendeeIdx = rushResults.findIndex((r) => r.status !== 201) + 1;

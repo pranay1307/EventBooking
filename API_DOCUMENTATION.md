@@ -1,11 +1,11 @@
-﻿# REST API Documentation & Specification
+# REST API Documentation & Specification
 ## EventNest — Campus Event Management Platform for KIET Group of Institutions
 
-**Document Version:** 1.1.0  
+**Document Version:** 2.0.0  
 **Authors:** Senior Software Architect & Security Engineer  
 **API Specification Standard:** RESTful JSON API  
 **Base URL:** `https://EventNest.kiet.edu/api/v1` (Local: `http://localhost:5000/api/v1`)  
-**Status:** Under Review (Awaiting Stakeholder Sign-Off)
+**Status:** Production-Hardened (Gap Closure Complete)  
 
 ---
 
@@ -540,9 +540,9 @@
 - **Response `200 OK`:** Aggregated score, rating distribution (1-5), and reviews list.
 
 ### 9.3 Get User Notifications
-- **Method & Route:** `GET /api/v1/notifications`
+- **Method & Route:** `GET /api/v1/notifications?filter=ALL|UNREAD&page=1&limit=20`
 - **Access Level:** Authenticated (Any role)
-- **Response `200 OK`:** Unread and past notifications.
+- **Response `200 OK`:** Paginated unread/all notifications with `unreadCount`.
 
 ### 9.4 Mark Notification as Read
 - **Method & Route:** `PATCH /api/v1/notifications/:id/read`
@@ -551,3 +551,30 @@
 ### 9.5 Mark All Notifications as Read
 - **Method & Route:** `PATCH /api/v1/notifications/read-all`
 - **Access Level:** Authenticated
+
+---
+
+## 10. Clubs, Invitations, Media Ownership, Team Scopes & Governance Endpoints
+
+### 10.1 Club Directory & Protected Member Roster
+- `GET /api/v1/clubs` — Public active clubs directory (`status=ACTIVE`, optional search).
+- `GET /api/v1/clubs/:id` — Public club details (name, logo, description, upcoming public events; no private roster).
+- `GET /api/v1/clubs/:id/events` — Public upcoming/approved events for a club.
+- `GET /api/v1/clubs/:id/members` — **Protected (`verifyToken` + Scoped Club Head / Admin RBAC)**. Supports pagination & search; returns minimal membership fields only.
+- `PATCH /api/v1/clubs/:id/members/:userId` & `DELETE /api/v1/clubs/:id/members/:userId` — Update or revoke club membership (Club Head / Admin).
+
+### 10.2 Organizer & Volunteer Invitations
+- `POST /api/v1/invitations` — Create scoped invitation (`CLUB_HEAD`, `ORGANIZER`, `TEMP_ORGANIZER`, `VOLUNTEER`) with optional `assignedEvents` & `membershipExpiresAt`.
+- `POST /api/v1/invitations/:id/accept` — Transactional atomic acceptance; preserves `Student` role while granting scoped capabilities.
+- `POST /api/v1/invitations/:id/decline` / `DELETE /api/v1/invitations/:id` — Decline or revoke pending invitation.
+- `POST /api/v1/invitations/:id/resend` — Resend invitation email with updated `lastSentAt`.
+
+### 10.3 Event Team Assignments & Media Ownership
+- `GET /api/v1/events/:id/team`, `POST /api/v1/events/:id/team`, `DELETE /api/v1/events/:id/team/:assignmentId` — Manage event-scoped `TEMP_ORGANIZER` / `VOLUNTEER` team assignments.
+- `PATCH /api/v1/events/:id/media` — Update event banner/gallery using verified `MediaAsset` ownership; safely cleans up replaced unreferenced assets post-save.
+- `POST /api/v1/media/upload` & `DELETE /api/v1/media` — Authenticated, magic-byte & dimension validated Cloudinary uploads and resource-scoped deletions (`409 Conflict` if referenced).
+
+### 10.4 Dynamic Campus Config & Audit Logs
+- `GET /api/v1/config` — Public institutional configuration (courses, departments, years, sections, categories, eligibility rules, `branding.collegeLogoUrl`).
+- `PUT /api/v1/admin/config` — Admin-only dynamic campus config & branding update.
+- `GET /api/v1/admin/audit-logs` — Admin-only paginated governance, email delivery (`EmailDeliveryLog`), and approval logs.

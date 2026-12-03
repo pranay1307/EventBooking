@@ -1,4 +1,4 @@
-﻿import mongoose from 'mongoose';
+import mongoose from 'mongoose';
 import { config } from '../config/environment.js';
 import { STUDENT_DEPARTMENTS, ACADEMIC_YEARS, SECTIONS, EVENT_CATEGORIES } from '../config/constants.js';
 
@@ -21,7 +21,7 @@ const campusConfigSchema = new mongoose.Schema(
     },
     locationLabel: {
       type: String,
-      default: 'Campus Demonstration Environment',
+      default: '',
       trim: true
     },
     allowedEmailDomains: {
@@ -31,6 +31,10 @@ const campusConfigSchema = new mongoose.Schema(
     departments: {
       type: [String],
       default: () => [...STUDENT_DEPARTMENTS]
+    },
+    courses: {
+      type: [String],
+      default: () => ['B.Tech', 'M.Tech', 'MCA', 'MBA', 'B.Pharm']
     },
     academicYears: {
       type: [Number],
@@ -43,6 +47,11 @@ const campusConfigSchema = new mongoose.Schema(
     eventCategories: {
       type: [String],
       default: () => [...EVENT_CATEGORIES]
+    },
+    eligibilityRules: {
+      type: String,
+      default: 'Open to all verified enrolled students',
+      trim: true
     },
     ticketPrefix: {
       type: String,
@@ -65,15 +74,25 @@ const campusConfigSchema = new mongoose.Schema(
       }
     },
     contactInfo: {
-      officeName: { type: String, default: 'Dean of Student Welfare (DSW)' },
-      officeLocation: { type: String, default: 'Administrative Wing, Campus Demonstration Office' },
-      supportEmail: { type: String, default: 'support.EventNest@kiet.edu' },
-      helpline: { type: String, default: '+91 (0120) 000-0000' }
+      officeName: { type: String, default: 'Office of Student Welfare' },
+      officeLocation: { type: String, default: '' },
+      supportEmail: { type: String, default: '' },
+      helpline: { type: String, default: '' }
     },
     branding: {
+      collegeLogoUrl: {
+        type: String,
+        trim: true,
+        default: ''
+      },
+      collegeLogoPublicId: {
+        type: String,
+        trim: true,
+        default: ''
+      },
       disclaimer: {
         type: String,
-        default: 'Configurable campus demonstration platform. Institutional names and schedules are managed via administrative settings.'
+        default: 'Institutional events and academic schedules are managed by campus administration.'
       }
     }
   },

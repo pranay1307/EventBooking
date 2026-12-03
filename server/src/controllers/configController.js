@@ -1,4 +1,6 @@
 import { getOrCreateCampusConfig } from '../models/CampusConfig.js';
+import { recordAuditLog } from '../models/AuditLog.js';
+import { verifyAndAttachMediaAssets, safeCleanupReplacedMedia } from './mediaController.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 
@@ -13,9 +15,11 @@ export const getPublicConfig = catchAsync(async (req, res) => {
       locationLabel: campusConfig.locationLabel,
       allowedEmailDomains: campusConfig.allowedEmailDomains,
       departments: campusConfig.departments,
+      courses: campusConfig.courses || ['B.Tech', 'M.Tech', 'MCA', 'MBA', 'B.Pharm'],
       academicYears: campusConfig.academicYears,
       sections: campusConfig.sections,
       eventCategories: campusConfig.eventCategories,
+      eligibilityRules: campusConfig.eligibilityRules || 'Open to all verified enrolled students',
       ticketPrefix: campusConfig.ticketPrefix,
       checkInSettings: campusConfig.checkInSettings || { openMinutesBefore: 60, closeMinutesAfter: 120 },
       contactInfo: campusConfig.contactInfo,
@@ -31,9 +35,11 @@ export const updateCampusConfig = catchAsync(async (req, res, next) => {
     locationLabel,
     allowedEmailDomains,
     departments,
+    courses,
     academicYears,
     sections,
     eventCategories,
+    eligibilityRules,
     ticketPrefix,
     checkInSettings,
     contactInfo,
@@ -55,16 +61,24 @@ export const updateCampusConfig = catchAsync(async (req, res, next) => {
       .filter(Boolean);
   }
   if (Array.isArray(departments) && departments.length > 0) {
-    campusConfig.departments = departments.map((d) => String(d).trim()).filter(Boolean);
+    campusConfig.departments = [...new Set(departments.map((d) => String(d).trim()).filter(Boolean))];
+  }
+  if (Array.isArray(courses) && courses.length > 0) {
+    campusConfig.courses = [...new Set(courses.map((c) => String(c).trim()).filter(Boolean))];
   }
   if (Array.isArray(academicYears) && academicYears.length > 0) {
-    campusConfig.academicYears = academicYears.map((y) => Number(y)).filter((y) => !Number.isNaN(y) && y > 0);
+    const validYears = [...new Set(academicYears.map((y) => Number(y)).filter((y) => Number.isInteger(y) && y > 0 && y <= 10))].sort((a, b) => a - b);
+    if (validYears.length === 0) return next(new AppError('At least one valid academic year is required.', 400));
+    campusConfig.academicYears = validYears;
   }
   if (Array.isArray(sections) && sections.length > 0) {
-    campusConfig.sections = sections.map((s) => String(s).trim().toUpperCase()).filter(Boolean);
+    campusConfig.sections = [...new Set(sections.map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
   }
   if (Array.isArray(eventCategories) && eventCategories.length > 0) {
-    campusConfig.eventCategories = eventCategories.map((c) => String(c).trim()).filter(Boolean);
+    campusConfig.eventCategories = [...new Set(eventCategories.map((c) => String(c).trim()).filter(Boolean))];
+  }
+  if (eligibilityRules !== undefined) {
+    campusConfig.eligibilityRules = String(eligibilityRules).trim();
   }
   if (ticketPrefix !== undefined) {
     const cleanPrefix = String(ticketPrefix).trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
@@ -75,6 +89,9 @@ export const updateCampusConfig = catchAsync(async (req, res, next) => {
   if (checkInSettings && typeof checkInSettings === 'object') {
     const openM = Number(checkInSettings.openMinutesBefore);
     const closeM = Number(checkInSettings.closeMinutesAfter);
+    if ((!Number.isNaN(openM) && (openM < 0 || openM > 1440)) || (!Number.isNaN(closeM) && (closeM < 0 || closeM > 1440))) {
+      return next(new AppError('Check-in windows must be between 0 and 1440 minutes.', 400));
+    }
     campusConfig.checkInSettings = {
       openMinutesBefore: !Number.isNaN(openM) && openM >= 0 ? openM : (campusConfig.checkInSettings?.openMinutesBefore ?? 60),
       closeMinutesAfter: !Number.isNaN(closeM) && closeM >= 0 ? closeM : (campusConfig.checkInSettings?.closeMinutesAfter ?? 120)
@@ -91,13 +108,56 @@ export const updateCampusConfig = catchAsync(async (req, res, next) => {
     };
   }
 
-  if (branding && typeof branding === 'object' && branding.disclaimer !== undefined) {
+  const oldPublicIds = [];
+  if (branding && typeof branding === 'object') {
+    const currentBranding = campusConfig.branding?.toObject?.() || campusConfig.branding || {};
+    const nextLogoUrl = branding.collegeLogoUrl !== undefined ? String(branding.collegeLogoUrl || '').trim() : (currentBranding.collegeLogoUrl || '');
+    const nextLogoPublicId =
+      branding.collegeLogoPublicId !== undefined
+        ? String(branding.collegeLogoPublicId || '').trim()
+        : (!nextLogoUrl ? '' : (currentBranding.collegeLogoPublicId || ''));
+
+    if (currentBranding.collegeLogoPublicId && currentBranding.collegeLogoPublicId !== nextLogoPublicId) {
+      oldPublicIds.push(currentBranding.collegeLogoPublicId);
+    }
+
+    if (nextLogoPublicId) {
+      await verifyAndAttachMediaAssets({
+        user: req.user,
+        entries: [{ publicId: nextLogoPublicId, assetType: 'campus-logo' }],
+        resourceType: 'CAMPUS_CONFIG',
+        resourceId: campusConfig._id
+      });
+    }
+
     campusConfig.branding = {
-      disclaimer: String(branding.disclaimer).trim()
+      collegeLogoUrl: nextLogoUrl,
+      collegeLogoPublicId: nextLogoPublicId,
+      disclaimer:
+        branding.disclaimer !== undefined
+          ? String(branding.disclaimer).trim()
+          : (currentBranding.disclaimer || '')
     };
   }
 
   await campusConfig.save();
+
+  if (oldPublicIds.length > 0) {
+    await safeCleanupReplacedMedia(oldPublicIds);
+  }
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    category: 'CONFIG',
+    action: 'CAMPUS_CONFIG_UPDATED',
+    scope: 'CAMPUS',
+    metadata: {
+      campusName: campusConfig.campusName,
+      ticketPrefix: campusConfig.ticketPrefix,
+      categoriesCount: campusConfig.eventCategories?.length || 0,
+      departmentsCount: campusConfig.departments?.length || 0
+    }
+  });
 
   res.status(200).json({
     success: true,

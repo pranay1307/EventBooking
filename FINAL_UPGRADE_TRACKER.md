@@ -75,7 +75,10 @@
 
 ---
 
-## 3. Immediate Action Plan
+## 3. Gap Closure & Final Verification Note
 
-1. Install genuinely required dependencies (`multer`, `cloudinary`) in `server`.
-2. Proceed to **Phase 2 — Authentication and Connectivity** (EN-001A, EN-001B, EN-001C, EN-005, EN-006, EN-012).
+Following the independent source-level audit (`GC-001`–`GC-029`), all 29 gap-closure items were implemented and verified. See [GAP_CLOSURE_TRACKER.md](./GAP_CLOSURE_TRACKER.md) and [FINAL_VERIFICATION_REPORT.md](./FINAL_VERIFICATION_REPORT.md) for full details, including:
+- Unit tests: **5/5 suites, 21/21 tests PASS** (`npm --prefix server run test:unit`)
+- Integration tests: **7/7 suites, 10/10 tests PASS** (`npm --prefix server run test:integration` on isolated `eventnext_integration_test` DB)
+- Frontend build & lint: **2,040 modules built**, **0 ESLint errors** (`22` warnings)
+- Browser E2E (`chrome_devtools` MCP): **BLOCKED** (`DevToolsActivePort` ENOENT) — see [MANUAL_TEST_CHECKLIST.md](./MANUAL_TEST_CHECKLIST.md).

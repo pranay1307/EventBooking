@@ -18,6 +18,7 @@ import api from '../../services/api.js';
 import { useCampusConfig } from '../../context/ConfigContext.jsx';
 import { EventCard, getEventBannerImage } from '../../components/events/EventCard.jsx';
 import { SkeletonCard } from '../../components/common/SkeletonCard.jsx';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
 
 const CATEGORY_META = {
   Technical: { icon: Code, desc: 'Coding & Systems', color: 'bg-blue-50 text-blue-700 border-blue-200' },
@@ -29,8 +30,10 @@ const CATEGORY_META = {
 };
 
 export const HomePage = () => {
+  useDocumentTitle('Your campus. Your events. One place.');
   const { campusConfig } = useCampusConfig();
   const [upcomingEvents, setUpcomingEvents] = useState([]);
+  const [clubs, setClubs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -38,8 +41,12 @@ export const HomePage = () => {
     setLoading(true);
     setError('');
     try {
-      const { data } = await api.get('/events?upcoming=true&limit=6');
-      setUpcomingEvents(data.data || []);
+      const [eventsRes, clubsRes] = await Promise.all([
+        api.get('/events?upcoming=true&limit=6'),
+        api.get('/clubs').catch(() => ({ data: { data: [] } }))
+      ]);
+      setUpcomingEvents(eventsRes.data.data || []);
+      setClubs((clubsRes.data?.data || []).slice(0, 6));
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to load campus events right now.');
     } finally {
@@ -265,6 +272,57 @@ export const HomePage = () => {
           )}
         </div>
       </section>
+
+      {/* Active Clubs & Societies Discovery */}
+      {clubs.length > 0 && (
+        <section className="py-10 bg-slate-50 border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-6">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900 tracking-tight">Campus Clubs &amp; Societies</h2>
+                <p className="text-xs text-slate-500 mt-0.5">Explore student-led organizations hosting events this semester</p>
+              </div>
+              <Link to="/events" className="text-xs font-semibold text-academic-indigo hover:underline mt-2 sm:mt-0">
+                Browse Events by Club &rarr;
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {clubs.map((club) => (
+                <Link
+                  key={club._id}
+                  to={`/events?clubId=${club._id}`}
+                  className="bg-white p-4 rounded-xl border border-slate-200 hover:border-academic-indigo hover:shadow-sm transition-all flex items-start gap-3.5 group"
+                >
+                  {club.logoUrl ? (
+                    <img
+                      src={club.logoUrl}
+                      alt={club.name}
+                      className="w-11 h-11 rounded-lg object-cover border border-slate-200 flex-shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-lg bg-academic-navy text-white flex items-center justify-center font-bold text-sm flex-shrink-0">
+                      {club.name?.substring(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-bold text-slate-900 group-hover:text-academic-indigo truncate">
+                        {club.name}
+                      </h3>
+                    </div>
+                    <span className="text-[10px] font-semibold text-slate-400 uppercase block">
+                      {club.organizationType?.replace('_', ' ')}
+                      {club.department ? ` · ${club.department}` : ''}
+                    </span>
+                    <p className="text-xs text-slate-600 line-clamp-2 mt-1">{club.description}</p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Dynamic Registration Deadlines & How to Participate */}
       <section className="py-12 bg-slate-50">

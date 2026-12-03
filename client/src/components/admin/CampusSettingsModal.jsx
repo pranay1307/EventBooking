@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Settings,
   Building,
   GraduationCap,
   Calendar,
@@ -8,12 +7,12 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
-  Plus,
-  Trash2
+  Plus
 } from 'lucide-react';
 import api from '../../services/api.js';
 import { Modal } from '../common/Modal.jsx';
 import { Button } from '../common/Button.jsx';
+import { ImageUpload } from '../common/ImageUpload.jsx';
 
 export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpdated }) => {
   const [activeTab, setActiveTab] = useState('general');
@@ -21,11 +20,13 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Form State
   const [form, setForm] = useState({
     campusName: '',
     campusTagline: '',
     locationLabel: '',
+    collegeLogoUrl: '',
+    collegeLogoPublicId: '',
+    disclaimer: '',
     supportEmail: '',
     helpline: '',
     officeName: '',
@@ -33,15 +34,17 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
     allowedEmailDomains: '',
     ticketPrefix: 'EVN',
     departments: [],
+    courses: [],
     academicYears: [],
     sections: [],
     eventCategories: [],
+    eligibilityRules: '',
     openMinutesBefore: 60,
     closeMinutesAfter: 120
   });
 
-  // Tag inputs
   const [newDept, setNewDept] = useState('');
+  const [newCourse, setNewCourse] = useState('');
   const [newCategory, setNewCategory] = useState('');
   const [newSection, setNewSection] = useState('');
 
@@ -51,6 +54,9 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
         campusName: campusConfig.campusName || '',
         campusTagline: campusConfig.campusTagline || '',
         locationLabel: campusConfig.locationLabel || '',
+        collegeLogoUrl: campusConfig.branding?.collegeLogoUrl || '',
+        collegeLogoPublicId: campusConfig.branding?.collegeLogoPublicId || '',
+        disclaimer: campusConfig.branding?.disclaimer || '',
         supportEmail: campusConfig.contactInfo?.supportEmail || '',
         helpline: campusConfig.contactInfo?.helpline || '',
         officeName: campusConfig.contactInfo?.officeName || '',
@@ -58,9 +64,11 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
         allowedEmailDomains: (campusConfig.allowedEmailDomains || []).join(', '),
         ticketPrefix: campusConfig.ticketPrefix || 'EVN',
         departments: Array.isArray(campusConfig.departments) ? [...campusConfig.departments] : [],
+        courses: Array.isArray(campusConfig.courses) ? [...campusConfig.courses] : ['B.Tech', 'M.Tech', 'MCA', 'MBA'],
         academicYears: Array.isArray(campusConfig.academicYears) ? [...campusConfig.academicYears] : [1, 2, 3, 4],
         sections: Array.isArray(campusConfig.sections) ? [...campusConfig.sections] : ['A', 'B', 'C', 'D'],
         eventCategories: Array.isArray(campusConfig.eventCategories) ? [...campusConfig.eventCategories] : [],
+        eligibilityRules: campusConfig.eligibilityRules || 'Open to all verified enrolled students',
         openMinutesBefore: campusConfig.checkInSettings?.openMinutesBefore ?? 60,
         closeMinutesAfter: campusConfig.checkInSettings?.closeMinutesAfter ?? 120
       });
@@ -88,9 +96,11 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
         allowedEmailDomains: allowedDomains,
         ticketPrefix: form.ticketPrefix.trim().toUpperCase(),
         departments: form.departments.filter(Boolean),
+        courses: form.courses.filter(Boolean),
         academicYears: form.academicYears.map(Number).filter((y) => !Number.isNaN(y) && y > 0),
         sections: form.sections.map((s) => s.trim().toUpperCase()).filter(Boolean),
         eventCategories: form.eventCategories.filter(Boolean),
+        eligibilityRules: form.eligibilityRules.trim(),
         checkInSettings: {
           openMinutesBefore: Number(form.openMinutesBefore) || 60,
           closeMinutesAfter: Number(form.closeMinutesAfter) || 120
@@ -100,6 +110,11 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
           helpline: form.helpline.trim(),
           officeName: form.officeName.trim(),
           officeLocation: form.officeLocation.trim()
+        },
+        branding: {
+          collegeLogoUrl: form.collegeLogoUrl.trim(),
+          collegeLogoPublicId: form.collegeLogoPublicId.trim(),
+          disclaimer: form.disclaimer.trim()
         }
       };
 
@@ -118,104 +133,48 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
     }
   };
 
-  const addDepartment = () => {
-    const trimmed = newDept.trim();
-    if (trimmed && !form.departments.includes(trimmed)) {
-      setForm((prev) => ({ ...prev, departments: [...prev.departments, trimmed] }));
-      setNewDept('');
+  const addItem = (field, rawVal, resetFn, uppercase = false) => {
+    const trimmed = uppercase ? rawVal.trim().toUpperCase() : rawVal.trim();
+    if (trimmed && !form[field].includes(trimmed)) {
+      setForm((prev) => ({ ...prev, [field]: [...prev[field], trimmed] }));
+      resetFn('');
     }
   };
 
-  const removeDepartment = (dept) => {
+  const removeItem = (field, item) => {
     setForm((prev) => ({
       ...prev,
-      departments: prev.departments.filter((d) => d !== dept)
-    }));
-  };
-
-  const addCategory = () => {
-    const trimmed = newCategory.trim();
-    if (trimmed && !form.eventCategories.includes(trimmed)) {
-      setForm((prev) => ({ ...prev, eventCategories: [...prev.eventCategories, trimmed] }));
-      setNewCategory('');
-    }
-  };
-
-  const removeCategory = (cat) => {
-    setForm((prev) => ({
-      ...prev,
-      eventCategories: prev.eventCategories.filter((c) => c !== cat)
-    }));
-  };
-
-  const addSection = () => {
-    const trimmed = newSection.trim().toUpperCase();
-    if (trimmed && !form.sections.includes(trimmed)) {
-      setForm((prev) => ({ ...prev, sections: [...prev.sections, trimmed] }));
-      setNewSection('');
-    }
-  };
-
-  const removeSection = (sec) => {
-    setForm((prev) => ({
-      ...prev,
-      sections: prev.sections.filter((s) => s !== sec)
+      [field]: prev[field].filter((v) => v !== item)
     }));
   };
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Institutional & Campus Configuration" size="lg">
       <div className="space-y-4">
-        {/* Navigation Tabs */}
-        <div className="flex border-b border-slate-200">
-          <button
-            type="button"
-            onClick={() => setActiveTab('general')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              activeTab === 'general'
-                ? 'border-academic-navy text-academic-navy'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Building className="w-3.5 h-3.5" />
-            General & Identity
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('academic')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              activeTab === 'academic'
-                ? 'border-academic-navy text-academic-navy'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <GraduationCap className="w-3.5 h-3.5" />
-            Academic Structure
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('events')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              activeTab === 'events'
-                ? 'border-academic-navy text-academic-navy'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Calendar className="w-3.5 h-3.5" />
-            Events & Tickets
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('attendance')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              activeTab === 'attendance'
-                ? 'border-academic-navy text-academic-navy'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            Gate Check-in
-          </button>
+        <div className="flex flex-wrap border-b border-slate-200">
+          {[
+            { id: 'general', label: 'General & Branding', icon: Building },
+            { id: 'academic', label: 'Academic Structure', icon: GraduationCap },
+            { id: 'events', label: 'Events & Tickets', icon: Calendar },
+            { id: 'attendance', label: 'Gate Check-in', icon: Clock }
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
+                  activeTab === tab.id
+                    ? 'border-academic-navy text-academic-navy'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
 
         {errorMsg && (
@@ -233,7 +192,6 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
         )}
 
         <form onSubmit={handleSave} className="space-y-4 text-xs">
-          {/* TAB 1: GENERAL & IDENTITY */}
           {activeTab === 'general' && (
             <div className="space-y-3">
               <div>
@@ -243,10 +201,22 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                   required
                   value={form.campusName}
                   onChange={(e) => setForm({ ...form, campusName: e.target.value })}
-                  placeholder="e.g. KIET Group of Institutions"
+                  placeholder="Enter institution name"
                   className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-academic-navy/20 focus:border-academic-navy"
                 />
               </div>
+
+              <ImageUpload
+                label="Institution / College Logo (Optional)"
+                value={form.collegeLogoUrl}
+                publicId={form.collegeLogoPublicId}
+                onChange={(url, publicId) =>
+                  setForm((prev) => ({ ...prev, collegeLogoUrl: url, collegeLogoPublicId: publicId || '' }))
+                }
+                type="campus-logo"
+                maxSizeMB={2}
+                helperText="Displayed in the portal header and official event branding. Max 2 MB."
+              />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -255,7 +225,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     type="text"
                     value={form.campusTagline}
                     onChange={(e) => setForm({ ...form, campusTagline: e.target.value })}
-                    placeholder="Centralized Campus Event Management Portal"
+                    placeholder="Your campus. Your events. One place."
                     className="w-full p-2.5 border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -265,7 +235,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     type="text"
                     value={form.locationLabel}
                     onChange={(e) => setForm({ ...form, locationLabel: e.target.value })}
-                    placeholder="e.g. Delhi-NCR Campus"
+                    placeholder="City / Campus name"
                     className="w-full p-2.5 border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -278,7 +248,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     type="email"
                     value={form.supportEmail}
                     onChange={(e) => setForm({ ...form, supportEmail: e.target.value })}
-                    placeholder="support@institution.edu"
+                    placeholder="Enter support email"
                     className="w-full p-2.5 border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -288,7 +258,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     type="text"
                     value={form.helpline}
                     onChange={(e) => setForm({ ...form, helpline: e.target.value })}
-                    placeholder="+91 (0120) 000-0000"
+                    placeholder="Enter helpline phone"
                     className="w-full p-2.5 border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -301,7 +271,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     type="text"
                     value={form.officeName}
                     onChange={(e) => setForm({ ...form, officeName: e.target.value })}
-                    placeholder="Dean of Student Welfare (DSW)"
+                    placeholder="Office of Student Welfare"
                     className="w-full p-2.5 border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -311,7 +281,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     type="text"
                     value={form.officeLocation}
                     onChange={(e) => setForm({ ...form, officeLocation: e.target.value })}
-                    placeholder="Administrative Wing, Main Block"
+                    placeholder="Building / Block / Room"
                     className="w-full p-2.5 border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -319,7 +289,6 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
             </div>
           )}
 
-          {/* TAB 2: ACADEMIC STRUCTURE */}
           {activeTab === 'academic' && (
             <div className="space-y-4">
               <div>
@@ -334,17 +303,17 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        addDepartment();
+                        addItem('departments', newDept, setNewDept);
                       }
                     }}
-                    placeholder="Enter department (e.g. Computer Science and Engineering)"
+                    placeholder="Enter department name or code"
                     className="flex-1 p-2 border border-slate-300 rounded-lg text-xs"
                   />
-                  <Button type="button" size="sm" variant="outline" onClick={addDepartment}>
+                  <Button type="button" size="sm" variant="outline" onClick={() => addItem('departments', newDept, setNewDept)}>
                     <Plus className="w-3.5 h-3.5 mr-1" /> Add
                   </Button>
                 </div>
-                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto p-2 bg-slate-50 border border-slate-200 rounded-lg">
                   {form.departments.map((dept) => (
                     <span
                       key={dept}
@@ -353,7 +322,48 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                       {dept}
                       <button
                         type="button"
-                        onClick={() => removeDepartment(dept)}
+                        onClick={() => removeItem('departments', dept)}
+                        className="text-slate-400 hover:text-rose-600 transition-colors"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Academic Courses / Programs ({form.courses.length})
+                </label>
+                <div className="flex gap-2 mb-2">
+                  <input
+                    type="text"
+                    value={newCourse}
+                    onChange={(e) => setNewCourse(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addItem('courses', newCourse, setNewCourse);
+                      }
+                    }}
+                    placeholder="e.g. B.Tech, M.Tech, MCA, MBA"
+                    className="flex-1 p-2 border border-slate-300 rounded-lg text-xs"
+                  />
+                  <Button type="button" size="sm" variant="outline" onClick={() => addItem('courses', newCourse, setNewCourse)}>
+                    <Plus className="w-3.5 h-3.5 mr-1" /> Add
+                  </Button>
+                </div>
+                <div className="flex flex-wrap gap-1.5 p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                  {form.courses.map((course) => (
+                    <span
+                      key={course}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-300 rounded-md text-xs text-slate-700 shadow-sm"
+                    >
+                      {course}
+                      <button
+                        type="button"
+                        onClick={() => removeItem('courses', course)}
                         className="text-slate-400 hover:text-rose-600 transition-colors"
                       >
                         <X className="w-3 h-3" />
@@ -366,7 +376,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Academic Years</label>
-                  <p className="text-slate-400 text-xs mb-1">Standard undergraduate/postgraduate tiers</p>
+                  <p className="text-slate-400 text-xs mb-1">Active student year tiers</p>
                   <div className="flex gap-2">
                     {[1, 2, 3, 4, 5].map((year) => {
                       const isSelected = form.academicYears.includes(year);
@@ -402,10 +412,10 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                       maxLength={4}
                       value={newSection}
                       onChange={(e) => setNewSection(e.target.value)}
-                      placeholder="e.g. E"
+                      placeholder="e.g. G"
                       className="w-20 p-2 border border-slate-300 rounded-lg text-xs uppercase"
                     />
-                    <Button type="button" size="sm" variant="outline" onClick={addSection}>
+                    <Button type="button" size="sm" variant="outline" onClick={() => addItem('sections', newSection, setNewSection, true)}>
                       <Plus className="w-3.5 h-3.5 mr-1" /> Add
                     </Button>
                   </div>
@@ -418,7 +428,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                         {sec}
                         <button
                           type="button"
-                          onClick={() => removeSection(sec)}
+                          onClick={() => removeItem('sections', sec)}
                           className="text-slate-400 hover:text-rose-600"
                         >
                           <X className="w-3 h-3" />
@@ -431,7 +441,6 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
             </div>
           )}
 
-          {/* TAB 3: EVENTS & TICKETS */}
           {activeTab === 'events' && (
             <div className="space-y-4">
               <div>
@@ -446,17 +455,17 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        addCategory();
+                        addItem('eventCategories', newCategory, setNewCategory);
                       }
                     }}
                     placeholder="e.g. Placement, Orientation, Robotics"
                     className="flex-1 p-2 border border-slate-300 rounded-lg text-xs"
                   />
-                  <Button type="button" size="sm" variant="outline" onClick={addCategory}>
+                  <Button type="button" size="sm" variant="outline" onClick={() => addItem('eventCategories', newCategory, setNewCategory)}>
                     <Plus className="w-3.5 h-3.5 mr-1" /> Add
                   </Button>
                 </div>
-                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 bg-slate-50 border border-slate-200 rounded-lg">
                   {form.eventCategories.map((cat) => (
                     <span
                       key={cat}
@@ -465,7 +474,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                       {cat}
                       <button
                         type="button"
-                        onClick={() => removeCategory(cat)}
+                        onClick={() => removeItem('eventCategories', cat)}
                         className="text-slate-400 hover:text-rose-600"
                       >
                         <X className="w-3 h-3" />
@@ -484,10 +493,10 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     maxLength={8}
                     value={form.ticketPrefix}
                     onChange={(e) => setForm({ ...form, ticketPrefix: e.target.value.toUpperCase() })}
-                    placeholder="EVN or NEST"
+                    placeholder="EVN"
                     className="w-full p-2.5 border border-slate-300 rounded-lg font-mono uppercase"
                   />
-                  <p className="text-slate-400 text-xs mt-1">E.g. NEST-26-HACK-AB12</p>
+                  <p className="text-slate-400 text-xs mt-1">Existing tickets keep their original prefix.</p>
                 </div>
 
                 <div>
@@ -503,10 +512,20 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                   <p className="text-slate-400 text-xs mt-1">Comma-separated student email domains</p>
                 </div>
               </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Default Student Eligibility Policy</label>
+                <input
+                  type="text"
+                  value={form.eligibilityRules}
+                  onChange={(e) => setForm({ ...form, eligibilityRules: e.target.value })}
+                  placeholder="Open to all verified enrolled students"
+                  className="w-full p-2.5 border border-slate-300 rounded-lg"
+                />
+              </div>
             </div>
           )}
 
-          {/* TAB 4: GATE ATTENDANCE CHECK-IN WINDOWS */}
           {activeTab === 'attendance' && (
             <div className="space-y-4">
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-xs">
@@ -527,7 +546,7 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     onChange={(e) => setForm({ ...form, openMinutesBefore: e.target.value })}
                     className="w-full p-2.5 border border-slate-300 rounded-lg"
                   />
-                  <p className="text-slate-400 text-xs mt-1">Default: 60 minutes (1 hour before event kicks off)</p>
+                  <p className="text-slate-400 text-xs mt-1">Default: 60 minutes before event start</p>
                 </div>
 
                 <div>
@@ -543,13 +562,12 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
                     onChange={(e) => setForm({ ...form, closeMinutesAfter: e.target.value })}
                     className="w-full p-2.5 border border-slate-300 rounded-lg"
                   />
-                  <p className="text-slate-400 text-xs mt-1">Default: 120 minutes (allow late entries up to 2 hours after conclusion)</p>
+                  <p className="text-slate-400 text-xs mt-1">Default: 120 minutes after event end</p>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Form Actions */}
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
             <Button variant="outline" size="sm" onClick={onClose} disabled={saving}>
               Cancel

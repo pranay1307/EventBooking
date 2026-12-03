@@ -13,6 +13,7 @@ export const CATEGORY_FALLBACK_IMAGES = {
 };
 
 export const getEventBannerImage = (event) => {
+  if (event?.posterUrl && event.posterUrl.trim()) return event.posterUrl;
   if (event?.bannerUrl && event.bannerUrl.trim()) return event.bannerUrl;
   return CATEGORY_FALLBACK_IMAGES[event?.category] || CATEGORY_FALLBACK_IMAGES.Seminar;
 };
@@ -67,8 +68,17 @@ export const EventCard = ({ event }) => {
 
       {/* Event Details */}
       <div className="p-5 flex flex-col flex-grow">
-        <div className="flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-          <span className="truncate">{event.clubRef?.name || event.department || 'Campus Activity'}</span>
+        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {event.clubRef?.logoUrl && (
+              <img
+                src={event.clubRef.logoUrl}
+                alt={event.clubRef.name}
+                className="w-4 h-4 rounded object-cover flex-shrink-0 border border-slate-200"
+              />
+            )}
+            <span className="truncate">{event.clubRef?.name || event.department || 'Campus Activity'}</span>
+          </div>
           {event.clubRef && (
             <span className="text-[9px] font-bold text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200 flex-shrink-0">
               {event.clubRef.organizationType?.replace('_', ' ') || 'CLUB'}

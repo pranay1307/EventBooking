@@ -4,9 +4,11 @@ import { Registration } from '../models/Registration.js';
 import { Event } from '../models/Event.js';
 import { User } from '../models/User.js';
 import { Notification } from '../models/Notification.js';
+import { Feedback } from '../models/Feedback.js';
 import { getOrCreateCampusConfig } from '../models/CampusConfig.js';
 import { EVENT_STATUS, REGISTRATION_STATUS, ROLES } from '../config/constants.js';
 import { config } from '../config/environment.js';
+import { escapeRegex } from '../utils/regex.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 
@@ -275,29 +277,39 @@ export const getMyPasses = catchAsync(async (req, res) => {
     query.status = status;
   }
 
-  const registrations = await Registration.find(query)
-    .populate({
-      path: 'eventId',
-      select: 'title slug category startDate endDate venueRef bannerUrl status facultyCoordinatorName',
-      populate: {
-        path: 'venueRef',
-        select: 'name block'
-      }
-    })
-    .sort({ registeredAt: -1 });
+  const [registrations, submittedFeedbacks] = await Promise.all([
+    Registration.find(query)
+      .populate({
+        path: 'eventId',
+        select: 'title slug category startDate endDate venueRef bannerUrl posterUrl status facultyCoordinatorName',
+        populate: {
+          path: 'venueRef',
+          select: 'name block'
+        }
+      })
+      .sort({ registeredAt: -1 }),
+    Feedback.find({ studentId: req.user._id }).select('eventId rating comment createdAt')
+  ]);
 
+  const feedbackMap = new Map(
+    submittedFeedbacks.map((f) => [f.eventId.toString(), { rating: f.rating, comment: f.comment, createdAt: f.createdAt }])
+  );
   const studentIdentifier = req.user.universityRollNo || req.user.email || 'STAFF';
 
   const passesWithPayload = registrations.map((r) => {
     const doc = r.toObject();
-    if (r.eventId && r.status !== REGISTRATION_STATUS.CANCELLED) {
-      doc.qrPayload = {
-        regId: r._id,
-        eventId: r.eventId._id,
-        studentRoll: studentIdentifier,
-        ticketVersion: r.ticketVersion || 1,
-        hash: r.qrVerificationHash
-      };
+    if (r.eventId) {
+      doc.existingFeedback = feedbackMap.get(r.eventId._id.toString()) || null;
+      doc.hasSubmittedFeedback = Boolean(doc.existingFeedback);
+      if (r.status !== REGISTRATION_STATUS.CANCELLED) {
+        doc.qrPayload = {
+          regId: r._id,
+          eventId: r.eventId._id,
+          studentRoll: studentIdentifier,
+          ticketVersion: r.ticketVersion || 1,
+          hash: r.qrVerificationHash
+        };
+      }
     }
     return doc;
   });
@@ -322,7 +334,7 @@ export const getEventRoster = catchAsync(async (req, res) => {
   }
 
   if (search && String(search).trim()) {
-    const cleanSearch = String(search).trim();
+    const cleanSearch = escapeRegex(String(search).trim().slice(0, 100));
     const matchingUsers = await User.find({
       $or: [
         { fullName: { $regex: cleanSearch, $options: 'i' } },

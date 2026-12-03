@@ -1,94 +1,52 @@
 import { Event } from '../models/Event.js';
-import { Club } from '../models/Club.js';
-import { ClubMembership } from '../models/ClubMembership.js';
-import { ROLES } from '../config/constants.js';
+import {
+  evaluateEventPermission,
+  authorizeClubManagement
+} from '../services/authorizationService.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 
-export const checkEventOwnership = catchAsync(async (req, res, next) => {
-  const eventId = req.params.id || req.params.eventId;
-  if (!eventId) {
-    return next(new AppError('Event ID is required.', 400));
-  }
-
-  const event = await Event.findById(eventId);
-  if (!event) {
-    return next(new AppError('Event not found.', 404));
-  }
-
-  // Institutional Admin has supervisory access over all campus events
-  if (req.user.role === ROLES.ADMIN) {
-    req.event = event;
-    return next();
-  }
-
-  // Direct Event Organizer has full ownership
-  if (event.organizerRef.toString() === req.user._id.toString()) {
-    req.event = event;
-    return next();
-  }
-
-  // Check Scoped Club Authorization (EN-F008): Appointed Club Heads can manage club events
-  if (event.clubRef) {
-    const isClubHead = await Club.exists({
-      _id: event.clubRef,
-      heads: req.user._id
-    });
-
-    if (isClubHead) {
-      req.event = event;
-      return next();
+/**
+ * Action-granular, scope-aware event authorization middleware (GC-002, GC-003, GC-005)
+ */
+export const checkEventAction = (action) =>
+  catchAsync(async (req, res, next) => {
+    const eventId = req.params.id || req.params.eventId || req.body?.eventId;
+    if (!eventId) {
+      return next(new AppError('Event ID is required.', 400));
     }
 
-    const hasActiveLeadMembership = await ClubMembership.exists({
-      clubId: event.clubRef,
-      userId: req.user._id,
-      role: { $in: ['CLUB_HEAD', 'ORGANIZER'] },
-      status: 'ACTIVE'
-    });
-
-    if (hasActiveLeadMembership) {
-      req.event = event;
-      return next();
+    const event = await Event.findById(eventId);
+    if (!event) {
+      return next(new AppError('Event not found.', 404));
     }
-  }
 
-  return next(new AppError('Forbidden: You do not have permission to manage this event.', 403));
-});
+    const result = await evaluateEventPermission(req.user, event, action);
+    if (!result.allowed) {
+      return next(new AppError(result.reason || 'Forbidden: You do not have permission to manage this event.', 403));
+    }
+
+    req.event = event;
+    next();
+  });
+
+export const checkEventOwnership = checkEventAction('EDIT_EVENT');
 
 /**
- * Validates check-in/gate scanning authority (supports Attendance Volunteers, EN-F007)
+ * Validates gate scanning / manual check-in authority (supports Attendance Volunteers with
+ * strict event & expiration enforcement, GC-003)
  */
-export const checkAttendancePermission = catchAsync(async (req, res, next) => {
-  const eventId = req.params.id || req.params.eventId || req.body?.eventId;
-  if (!eventId) {
-    return next(new AppError('Event ID is required for attendance verification.', 400));
+export const checkAttendancePermission = checkEventAction('SCAN_ATTENDANCE');
+
+/**
+ * Validates Admin or active unexpired Club Head ownership over a Club/Team
+ */
+export const checkClubOwnership = catchAsync(async (req, res, next) => {
+  const clubId = req.params.id || req.params.clubId || req.body?.clubId;
+  if (!clubId) {
+    return next(new AppError('Club ID is required.', 400));
   }
-
-  const event = await Event.findById(eventId);
-  if (!event) {
-    return next(new AppError('Event not found.', 404));
-  }
-
-  // Admin or direct organizer
-  if (req.user.role === ROLES.ADMIN || event.organizerRef.toString() === req.user._id.toString()) {
-    req.event = event;
-    return next();
-  }
-
-  // Club Head or Attendance Volunteer
-  if (event.clubRef) {
-    const isAuthorizedVolunteerOrLead = await ClubMembership.exists({
-      clubId: event.clubRef,
-      userId: req.user._id,
-      status: 'ACTIVE'
-    });
-
-    if (isAuthorizedVolunteerOrLead) {
-      req.event = event;
-      return next();
-    }
-  }
-
-  return next(new AppError('Forbidden: You are not authorized to record attendance for this event.', 403));
+  const club = await authorizeClubManagement(req.user, clubId);
+  req.club = club;
+  next();
 });

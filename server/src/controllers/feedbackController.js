@@ -1,15 +1,46 @@
 import { Feedback } from '../models/Feedback.js';
 import { Registration } from '../models/Registration.js';
 import { Event } from '../models/Event.js';
+import { EVENT_STATUS } from '../config/constants.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
+
+export const isEventCompletedForFeedback = (event) => {
+  if (!event) return false;
+  if (event.status === EVENT_STATUS.COMPLETED) return true;
+  if ([EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING].includes(event.status) && event.endDate) {
+    return new Date() >= new Date(event.endDate);
+  }
+  return false;
+};
 
 export const submitFeedback = catchAsync(async (req, res, next) => {
   const { eventId } = req.params;
   const { rating, comment, isAnonymous } = req.body;
 
-  if (!rating || rating < 1 || rating > 5) {
-    return next(new AppError('Rating must be an integer between 1 and 5.', 400));
+  const numericRating = Number(rating);
+  if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
+    return next(new AppError('Rating must be a whole number between 1 and 5.', 400));
+  }
+
+  const trimmedComment = typeof comment === 'string' ? comment.trim() : '';
+  if (trimmedComment.length > 500) {
+    return next(new AppError('Feedback comment cannot exceed 500 characters.', 400));
+  }
+
+  const event = await Event.findById(eventId).select('status endDate title');
+  if (!event) {
+    return next(new AppError('Event not found.', 404));
+  }
+
+  // GC-014: Enforce completed-event eligibility on the backend
+  if (!isEventCompletedForFeedback(event)) {
+    return next(
+      new AppError(
+        'Feedback can only be submitted after the event has concluded.',
+        400
+      )
+    );
   }
 
   // Verify that student attended the event
@@ -31,8 +62,8 @@ export const submitFeedback = catchAsync(async (req, res, next) => {
   const feedback = await Feedback.create({
     eventId,
     studentId: req.user._id,
-    rating: Number(rating),
-    comment: comment ? comment.trim() : '',
+    rating: numericRating,
+    comment: trimmedComment,
     isAnonymous: !!isAnonymous
   });
 

@@ -3,7 +3,20 @@ import { Venue } from '../models/Venue.js';
 import { Registration } from '../models/Registration.js';
 import { Notification } from '../models/Notification.js';
 import { Feedback } from '../models/Feedback.js';
+import { User } from '../models/User.js';
+import { getOrCreateCampusConfig } from '../models/CampusConfig.js';
+import { recordAuditLog } from '../models/AuditLog.js';
+import {
+  validateClubEventCreationAuthority,
+  evaluateEventPermission,
+  getUserCapabilities
+} from '../services/authorizationService.js';
+import {
+  verifyAndAttachMediaAssets,
+  safeCleanupReplacedMedia
+} from './mediaController.js';
 import { EVENT_STATUS, ROLES } from '../config/constants.js';
+import { escapeRegex } from '../utils/regex.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 
@@ -11,13 +24,26 @@ const generateSlug = (title) => {
   return `${title.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
 };
 
-const validateImageUrl = (url) => {
+const validateImageUrl = (url, label = 'Image URL') => {
   if (!url || !String(url).trim()) return '';
   const trimmed = String(url).trim();
   if (!/^https?:\/\/.+/.test(trimmed)) {
-    throw new AppError('Poster image URL must be a valid HTTP or HTTPS link.', 400);
+    throw new AppError(`${label} must be a valid HTTP or HTTPS link.`, 400);
   }
   return trimmed;
+};
+
+const normalizeGallery = (gallery) => {
+  if (!Array.isArray(gallery)) return [];
+  if (gallery.length > 5) {
+    throw new AppError('Event gallery cannot exceed 5 photographs.', 400);
+  }
+  return gallery
+    .filter((item) => item && item.url && String(item.url).trim())
+    .map((item) => ({
+      url: validateImageUrl(item.url, 'Gallery image URL'),
+      publicId: item.publicId ? String(item.publicId).trim() : undefined
+    }));
 };
 
 const validateScheduleAndCapacity = ({ startDate, endDate, registrationDeadline, maxCapacity, venue }) => {
@@ -58,7 +84,7 @@ const validateScheduleAndCapacity = ({ startDate, endDate, registrationDeadline,
  * Public discovery endpoint: Only returns published/approved events
  */
 export const getEvents = catchAsync(async (req, res) => {
-  const { category, search, department, upcoming, dateFrom, dateTo, page = 1, limit = 9 } = req.query;
+  const { category, search, department, clubId, upcoming, dateFrom, dateTo, page = 1, limit = 9 } = req.query;
 
   const query = {
     status: { $in: [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING, EVENT_STATUS.COMPLETED] }
@@ -72,12 +98,16 @@ export const getEvents = catchAsync(async (req, res) => {
     query.department = department;
   }
 
+  if (clubId && /^[0-9a-fA-F]{24}$/.test(String(clubId))) {
+    query.clubRef = clubId;
+  }
+
   if (search && String(search).trim()) {
-    const cleanSearch = String(search).trim();
+    const safeSearch = escapeRegex(String(search).trim().slice(0, 100));
     query.$or = [
-      { title: { $regex: cleanSearch, $options: 'i' } },
-      { description: { $regex: cleanSearch, $options: 'i' } },
-      { tags: { $in: [new RegExp(cleanSearch, 'i')] } }
+      { title: { $regex: safeSearch, $options: 'i' } },
+      { description: { $regex: safeSearch, $options: 'i' } },
+      { tags: { $in: [new RegExp(safeSearch, 'i')] } }
     ];
   }
 
@@ -87,8 +117,15 @@ export const getEvents = catchAsync(async (req, res) => {
 
   if (dateFrom || dateTo) {
     query.startDate = {};
-    if (dateFrom) query.startDate.$gte = new Date(dateFrom);
-    if (dateTo) query.startDate.$lte = new Date(dateTo);
+    if (dateFrom) {
+      const fromD = new Date(dateFrom);
+      if (!Number.isNaN(fromD.getTime())) query.startDate.$gte = fromD;
+    }
+    if (dateTo) {
+      const toD = new Date(dateTo);
+      if (!Number.isNaN(toD.getTime())) query.startDate.$lte = toD;
+    }
+    if (Object.keys(query.startDate).length === 0) delete query.startDate;
   }
 
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
@@ -97,9 +134,10 @@ export const getEvents = catchAsync(async (req, res) => {
 
   const [events, total] = await Promise.all([
     Event.find(query)
+      .select('-teamAssignments')
       .populate('venueRef', 'name block capacity amenities')
       .populate('organizerRef', 'fullName email department')
-      .populate('clubRef', 'name slug logoUrl organizationType')
+      .populate('clubRef', 'name slug logoUrl organizationType status')
       .sort({ startDate: 1 })
       .skip(skip)
       .limit(limitNum),
@@ -125,25 +163,23 @@ export const getEventById = catchAsync(async (req, res, next) => {
   const { id } = req.params;
   const isObjectId = /^[0-9a-fA-F]{24}$/.test(id);
 
-  const query = isObjectId ? { _id: id } : { slug: id };
+  const query = isObjectId ? { _id: id } : { slug: id.toLowerCase() };
 
   const event = await Event.findOne(query)
     .populate('venueRef', 'name block capacity amenities')
     .populate('organizerRef', 'fullName email department phoneNumber')
-    .populate('clubRef', 'name slug logoUrl organizationType description');
+    .populate('clubRef', 'name slug logoUrl organizationType description heads status validUntil');
 
   if (!event) {
     return next(new AppError('Event not found.', 404));
   }
 
-  // Proposal Visibility Guard: Non-approved proposals hidden from public/students
+  // Proposal Visibility Guard: Non-approved proposals hidden from public/students/unauthorized users
   const isPubliclyVisible = [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING, EVENT_STATUS.COMPLETED].includes(event.status);
 
   if (!isPubliclyVisible) {
-    const isOwner = req.user && event.organizerRef._id.toString() === req.user._id.toString();
-    const isAdmin = req.user && req.user.role === ROLES.ADMIN;
-
-    if (!isOwner && !isAdmin) {
+    const perm = await evaluateEventPermission(req.user, event, 'VIEW_UNPUBLISHED');
+    if (!perm.allowed) {
       return next(new AppError('Event not found.', 404));
     }
   }
@@ -156,6 +192,7 @@ export const getEventById = catchAsync(async (req, res, next) => {
 
 /**
  * Create a new event proposal (Defaults to DRAFT or PENDING_APPROVAL)
+ * Strictly enforces club membership & active status (GC-002) and media ownership (GC-001).
  */
 export const createProposal = catchAsync(async (req, res, next) => {
   const {
@@ -164,10 +201,14 @@ export const createProposal = catchAsync(async (req, res, next) => {
     category,
     department,
     clubId,
+    clubRef,
     venueId,
     bannerUrl,
     posterUrl,
+    posterPublicId,
     logoUrl,
+    logoPublicId,
+    gallery,
     startDate,
     endDate,
     registrationDeadline,
@@ -183,12 +224,59 @@ export const createProposal = catchAsync(async (req, res, next) => {
     return next(new AppError('Title, description, category, and venue are required.', 400));
   }
 
+  const targetClubId = clubId || clubRef || undefined;
+  const validatedClub = await validateClubEventCreationAuthority(req.user, targetClubId);
+
+  const campusConfig = await getOrCreateCampusConfig();
+  if (
+    Array.isArray(campusConfig.eventCategories) &&
+    campusConfig.eventCategories.length > 0 &&
+    !campusConfig.eventCategories.includes(String(category).trim())
+  ) {
+    return next(
+      new AppError(`Category "${category}" is not active in Campus Settings.`, 400)
+    );
+  }
+
+  const cleanDepartment = String(department || req.user.department || '').trim();
+  if (
+    department &&
+    Array.isArray(campusConfig.departments) &&
+    campusConfig.departments.length > 0 &&
+    cleanDepartment !== 'Administration' &&
+    !campusConfig.departments.includes(cleanDepartment)
+  ) {
+    return next(
+      new AppError(`Department "${cleanDepartment}" is not active in Campus Settings.`, 400)
+    );
+  }
+
   const venue = await Venue.findById(venueId);
   if (!venue || !venue.isAvailable) {
     return next(new AppError('Selected venue is invalid or unavailable.', 400));
   }
 
-  const validatedBannerUrl = validateImageUrl(bannerUrl);
+  const validatedBannerUrl = validateImageUrl(bannerUrl, 'Banner URL');
+  const validatedPosterUrl = validateImageUrl(posterUrl, 'Poster URL') || validatedBannerUrl;
+  const validatedLogoUrl = validateImageUrl(logoUrl, 'Event logo URL');
+  const normalizedGallery = normalizeGallery(gallery);
+
+  const mediaEntriesToVerify = [];
+  if (posterPublicId) mediaEntriesToVerify.push({ publicId: posterPublicId, assetType: 'poster' });
+  if (logoPublicId) mediaEntriesToVerify.push({ publicId: logoPublicId, assetType: 'event-logo' });
+  normalizedGallery.forEach((g) => {
+    if (g.publicId) mediaEntriesToVerify.push({ publicId: g.publicId, assetType: 'gallery' });
+  });
+
+  if (mediaEntriesToVerify.length > 0) {
+    await verifyAndAttachMediaAssets({
+      user: req.user,
+      entries: mediaEntriesToVerify,
+      resourceType: 'UNATTACHED',
+      clubRef: validatedClub?._id
+    });
+  }
+
   const initialStatus = isDraft ? EVENT_STATUS.DRAFT : EVENT_STATUS.PENDING_APPROVAL;
 
   if (!isDraft) {
@@ -204,28 +292,42 @@ export const createProposal = catchAsync(async (req, res, next) => {
 
   const slug = generateSlug(title);
 
+  // Never allow client payloads to arbitrarily assign organizerRef (GC-002)
   const event = await Event.create({
     title: title.trim(),
     slug,
     description: description.trim(),
-    category,
-    department: department || req.user.department,
+    category: String(category).trim(),
+    department: cleanDepartment,
     venueRef: venue._id,
     organizerRef: req.user._id,
-    clubRef: clubId || undefined,
-    bannerUrl: validatedBannerUrl || posterUrl,
-    posterUrl: posterUrl || validatedBannerUrl,
-    logoUrl: logoUrl || undefined,
+    clubRef: validatedClub ? validatedClub._id : undefined,
+    bannerUrl: validatedPosterUrl,
+    posterUrl: validatedPosterUrl,
+    posterPublicId: posterPublicId ? String(posterPublicId).trim() : undefined,
+    logoUrl: validatedLogoUrl,
+    logoPublicId: logoPublicId ? String(logoPublicId).trim() : undefined,
+    gallery: normalizedGallery,
     startDate: startDate || new Date(Date.now() + 7 * 24 * 3600000),
     endDate: endDate || new Date(Date.now() + 7 * 24 * 3600000 + 3600000),
     registrationDeadline: registrationDeadline || new Date(Date.now() + 6 * 24 * 3600000),
     maxCapacity: Number(maxCapacity) || Math.min(100, venue.capacity),
     tags: Array.isArray(tags) ? tags : [],
     eligibility: eligibility?.trim() || 'Open to all enrolled students',
-    facultyCoordinatorName: facultyCoordinatorName?.trim() || 'TBD',
-    facultyCoordinatorPhone: facultyCoordinatorPhone?.trim() || '0000000000',
+    facultyCoordinatorName: facultyCoordinatorName?.trim() || '',
+    facultyCoordinatorPhone: facultyCoordinatorPhone?.trim() || '',
     status: initialStatus
   });
+
+  if (mediaEntriesToVerify.length > 0) {
+    await verifyAndAttachMediaAssets({
+      user: req.user,
+      entries: mediaEntriesToVerify,
+      resourceType: 'EVENT',
+      resourceId: event._id,
+      clubRef: validatedClub?._id
+    });
+  }
 
   res.status(201).json({
     success: true,
@@ -237,23 +339,108 @@ export const createProposal = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Update an existing proposal (Allowed in DRAFT or PENDING_APPROVAL)
+ * Shared helper to apply proposal edits & media replacements safely (GC-001, GC-002, GC-010)
  */
-export const updateProposal = catchAsync(async (req, res, next) => {
-  const event = req.event;
-
-  if (![EVENT_STATUS.DRAFT, EVENT_STATUS.PENDING_APPROVAL].includes(event.status)) {
-    return next(new AppError(`Cannot edit event with current status "${event.status}".`, 400));
-  }
-
-  const targetVenueId = req.body.venueId || event.venueRef;
+const applyProposalUpdates = async ({ event, body, user }) => {
+  const targetVenueId = body.venueId || event.venueRef;
   const venue = await Venue.findById(targetVenueId);
   if (!venue || !venue.isAvailable) {
-    return next(new AppError('Selected venue is invalid or unavailable.', 400));
+    throw new AppError('Selected venue is invalid or unavailable.', 400);
   }
 
-  if (req.body.bannerUrl !== undefined) {
-    event.bannerUrl = validateImageUrl(req.body.bannerUrl);
+  // Guard against unauthorized club reassignment (GC-002)
+  const requestedClubId = body.clubId !== undefined ? body.clubId : body.clubRef;
+  if (requestedClubId !== undefined) {
+    const cleanClubId = requestedClubId ? String(requestedClubId) : null;
+    const currentClubId = event.clubRef ? event.clubRef.toString() : null;
+    if (cleanClubId !== currentClubId) {
+      const validatedNewClub = await validateClubEventCreationAuthority(user, cleanClubId);
+      event.clubRef = validatedNewClub ? validatedNewClub._id : undefined;
+    }
+  }
+
+  // Track old publicIds to clean up ONLY after save succeeds
+  const oldPublicIds = [];
+  const mediaEntriesToVerify = [];
+
+  if (body.posterUrl !== undefined || body.bannerUrl !== undefined || body.posterPublicId !== undefined) {
+    const incomingPoster =
+      body.posterUrl !== undefined
+        ? validateImageUrl(body.posterUrl, 'Poster URL')
+        : body.bannerUrl !== undefined
+        ? validateImageUrl(body.bannerUrl, 'Banner URL')
+        : event.posterUrl || event.bannerUrl || '';
+
+    const incomingPosterPublicId =
+      body.posterPublicId !== undefined
+        ? (body.posterPublicId ? String(body.posterPublicId).trim() : '')
+        : (!incomingPoster ? '' : event.posterPublicId || '');
+
+    if (event.posterPublicId && event.posterPublicId !== incomingPosterPublicId) {
+      oldPublicIds.push(event.posterPublicId);
+    }
+
+    if (incomingPosterPublicId) {
+      mediaEntriesToVerify.push({ publicId: incomingPosterPublicId, assetType: 'poster' });
+    }
+
+    event.bannerUrl = incomingPoster;
+    event.posterUrl = incomingPoster;
+    event.posterPublicId = incomingPosterPublicId || undefined;
+  }
+
+  if (body.logoUrl !== undefined || body.logoPublicId !== undefined) {
+    const incomingLogo = body.logoUrl !== undefined ? validateImageUrl(body.logoUrl, 'Event logo URL') : (event.logoUrl || '');
+    const incomingLogoPublicId =
+      body.logoPublicId !== undefined
+        ? (body.logoPublicId ? String(body.logoPublicId).trim() : '')
+        : (!incomingLogo ? '' : event.logoPublicId || '');
+
+    if (event.logoPublicId && event.logoPublicId !== incomingLogoPublicId) {
+      oldPublicIds.push(event.logoPublicId);
+    }
+
+    if (incomingLogoPublicId) {
+      mediaEntriesToVerify.push({ publicId: incomingLogoPublicId, assetType: 'event-logo' });
+    }
+
+    event.logoUrl = incomingLogo;
+    event.logoPublicId = incomingLogoPublicId || undefined;
+  }
+
+  if (body.gallery !== undefined) {
+    const nextGallery = normalizeGallery(body.gallery);
+    const nextPublicIds = new Set(nextGallery.map((g) => g.publicId).filter(Boolean));
+    (event.gallery || []).forEach((oldItem) => {
+      if (oldItem.publicId && !nextPublicIds.has(oldItem.publicId)) {
+        oldPublicIds.push(oldItem.publicId);
+      }
+    });
+    nextGallery.forEach((g) => {
+      if (g.publicId) mediaEntriesToVerify.push({ publicId: g.publicId, assetType: 'gallery' });
+    });
+    event.gallery = nextGallery;
+  }
+
+  if (mediaEntriesToVerify.length > 0) {
+    await verifyAndAttachMediaAssets({
+      user,
+      entries: mediaEntriesToVerify,
+      resourceType: 'EVENT',
+      resourceId: event._id,
+      clubRef: event.clubRef
+    });
+  }
+
+  const campusConfig = await getOrCreateCampusConfig();
+  if (
+    body.category !== undefined &&
+    body.category !== event.category &&
+    Array.isArray(campusConfig.eventCategories) &&
+    campusConfig.eventCategories.length > 0 &&
+    !campusConfig.eventCategories.includes(String(body.category).trim())
+  ) {
+    throw new AppError(`Category "${body.category}" is not active in Campus Settings.`, 400);
   }
 
   const allowedFields = [
@@ -263,8 +450,8 @@ export const updateProposal = catchAsync(async (req, res, next) => {
   ];
 
   allowedFields.forEach((field) => {
-    if (req.body[field] !== undefined) {
-      event[field] = req.body[field];
+    if (body[field] !== undefined) {
+      event[field] = body[field];
     }
   });
   event.venueRef = venue._id;
@@ -279,9 +466,126 @@ export const updateProposal = catchAsync(async (req, res, next) => {
 
   await event.save();
 
+  // Only delete old unreferenced media AFTER MongoDB save succeeded (GC-001)
+  if (oldPublicIds.length > 0) {
+    await safeCleanupReplacedMedia(oldPublicIds);
+  }
+};
+
+/**
+ * Update an existing proposal (Allowed in DRAFT or PENDING_APPROVAL)
+ */
+export const updateProposal = catchAsync(async (req, res, next) => {
+  const event = req.event;
+
+  if (![EVENT_STATUS.DRAFT, EVENT_STATUS.PENDING_APPROVAL].includes(event.status)) {
+    return next(new AppError(`Cannot edit event parameters with current status "${event.status}".`, 400));
+  }
+
+  await applyProposalUpdates({ event, body: req.body, user: req.user });
+
   res.status(200).json({
     success: true,
     message: 'Proposal updated successfully.',
+    data: event
+  });
+});
+
+/**
+ * Dedicated media update endpoint (poster, logo, gallery) supporting post-approval gallery updates (GC-010)
+ */
+export const updateEventMedia = catchAsync(async (req, res, next) => {
+  const event = req.event;
+  if (event.status === EVENT_STATUS.CANCELLED) {
+    return next(new AppError('Cannot modify media for a cancelled event.', 400));
+  }
+
+  const isPostApproval = [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING, EVENT_STATUS.COMPLETED].includes(event.status);
+  const oldPublicIds = [];
+  const mediaEntriesToVerify = [];
+
+  if (req.body.posterUrl !== undefined || req.body.bannerUrl !== undefined || req.body.posterPublicId !== undefined) {
+    if (isPostApproval && req.user.role !== ROLES.ADMIN) {
+      // Allow gallery additions post-approval, or Admin/owner poster swap; log audit trail
+    }
+    const incomingPoster =
+      req.body.posterUrl !== undefined
+        ? validateImageUrl(req.body.posterUrl, 'Poster URL')
+        : req.body.bannerUrl !== undefined
+        ? validateImageUrl(req.body.bannerUrl, 'Banner URL')
+        : event.posterUrl || event.bannerUrl || '';
+    const incomingPublicId =
+      req.body.posterPublicId !== undefined
+        ? (req.body.posterPublicId ? String(req.body.posterPublicId).trim() : '')
+        : (!incomingPoster ? '' : event.posterPublicId || '');
+
+    if (event.posterPublicId && event.posterPublicId !== incomingPublicId) {
+      oldPublicIds.push(event.posterPublicId);
+    }
+    if (incomingPublicId) mediaEntriesToVerify.push({ publicId: incomingPublicId, assetType: 'poster' });
+
+    event.bannerUrl = incomingPoster;
+    event.posterUrl = incomingPoster;
+    event.posterPublicId = incomingPublicId || undefined;
+  }
+
+  if (req.body.logoUrl !== undefined || req.body.logoPublicId !== undefined) {
+    const incomingLogo = req.body.logoUrl !== undefined ? validateImageUrl(req.body.logoUrl, 'Event logo URL') : (event.logoUrl || '');
+    const incomingLogoPublicId =
+      req.body.logoPublicId !== undefined
+        ? (req.body.logoPublicId ? String(req.body.logoPublicId).trim() : '')
+        : (!incomingLogo ? '' : event.logoPublicId || '');
+
+    if (event.logoPublicId && event.logoPublicId !== incomingLogoPublicId) {
+      oldPublicIds.push(event.logoPublicId);
+    }
+    if (incomingLogoPublicId) mediaEntriesToVerify.push({ publicId: incomingLogoPublicId, assetType: 'event-logo' });
+
+    event.logoUrl = incomingLogo;
+    event.logoPublicId = incomingLogoPublicId || undefined;
+  }
+
+  if (req.body.gallery !== undefined) {
+    const nextGallery = normalizeGallery(req.body.gallery);
+    const nextIds = new Set(nextGallery.map((g) => g.publicId).filter(Boolean));
+    (event.gallery || []).forEach((oldItem) => {
+      if (oldItem.publicId && !nextIds.has(oldItem.publicId)) oldPublicIds.push(oldItem.publicId);
+    });
+    nextGallery.forEach((g) => {
+      if (g.publicId) mediaEntriesToVerify.push({ publicId: g.publicId, assetType: 'gallery' });
+    });
+    event.gallery = nextGallery;
+  }
+
+  if (mediaEntriesToVerify.length > 0) {
+    await verifyAndAttachMediaAssets({
+      user: req.user,
+      entries: mediaEntriesToVerify,
+      resourceType: 'EVENT',
+      resourceId: event._id,
+      clubRef: event.clubRef
+    });
+  }
+
+  await event.save();
+
+  if (oldPublicIds.length > 0) {
+    await safeCleanupReplacedMedia(oldPublicIds);
+  }
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetEventId: event._id,
+    targetClubId: event.clubRef,
+    category: 'MEDIA',
+    action: isPostApproval ? 'EVENT_MEDIA_UPDATED_POST_APPROVAL' : 'EVENT_MEDIA_UPDATED',
+    scope: `EVENT:${event._id}`,
+    metadata: { eventTitle: event.title, galleryCount: event.gallery?.length || 0 }
+  });
+
+  res.status(200).json({
+    success: true,
+    message: 'Event media updated successfully.',
     data: event
   });
 });
@@ -329,41 +633,11 @@ export const resubmitProposal = catchAsync(async (req, res, next) => {
     return next(new AppError(`Only REJECTED proposals can be resubmitted. Current status: ${event.status}`, 400));
   }
 
-  const targetVenueId = req.body.venueId || event.venueRef;
-  const venue = await Venue.findById(targetVenueId);
-  if (!venue || !venue.isAvailable) {
-    return next(new AppError('Selected venue is invalid or unavailable.', 400));
-  }
-
-  if (req.body.bannerUrl !== undefined) {
-    event.bannerUrl = validateImageUrl(req.body.bannerUrl);
-  }
-
-  const allowedFields = [
-    'title', 'description', 'category', 'department',
-    'startDate', 'endDate', 'registrationDeadline', 'maxCapacity',
-    'tags', 'eligibility', 'facultyCoordinatorName', 'facultyCoordinatorPhone'
-  ];
-
-  allowedFields.forEach((field) => {
-    if (req.body[field] !== undefined) {
-      event[field] = req.body[field];
-    }
-  });
-  event.venueRef = venue._id;
-
-  validateScheduleAndCapacity({
-    startDate: event.startDate,
-    endDate: event.endDate,
-    registrationDeadline: event.registrationDeadline,
-    maxCapacity: event.maxCapacity,
-    venue
-  });
-
+  // Keep target status inside transaction-like save cleanly
   event.status = EVENT_STATUS.PENDING_APPROVAL;
   event.resubmissionCount += 1;
   event.rejectionRemarks = undefined;
-  await event.save();
+  await applyProposalUpdates({ event, body: req.body, user: req.user });
 
   res.status(200).json({
     success: true,
@@ -373,7 +647,7 @@ export const resubmitProposal = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Cancel an event (Owner or Admin only)
+ * Cancel an event (Owner, authorized Club Head/Organizer, or Admin)
  */
 export const cancelEvent = catchAsync(async (req, res, next) => {
   const event = req.event;
@@ -405,18 +679,37 @@ export const cancelEvent = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Get all events organized by the current user
+ * Get all events organized by or scoped to the current user (personal + active clubs + temp event assignments)
  */
 export const getMyEvents = catchAsync(async (req, res) => {
   const { status } = req.query;
-  const query = { organizerRef: req.user._id };
+  const caps = await getUserCapabilities(req.user);
 
+  const orConditions = [
+    { organizerRef: req.user._id },
+    {
+      teamAssignments: {
+        $elemMatch: {
+          userId: req.user._id,
+          status: 'ACTIVE'
+        }
+      }
+    }
+  ];
+
+  const scopedClubIds = [...new Set([...caps.headedClubIds, ...caps.organizedClubIds])];
+  if (scopedClubIds.length > 0) {
+    orConditions.push({ clubRef: { $in: scopedClubIds } });
+  }
+
+  const query = { $or: orConditions };
   if (status && status !== 'ALL') {
     query.status = status;
   }
 
   const events = await Event.find(query)
     .populate('venueRef', 'name block capacity')
+    .populate('clubRef', 'name slug logoUrl organizationType status validUntil')
     .sort({ createdAt: -1 });
 
   res.status(200).json({
@@ -432,9 +725,12 @@ export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
   const event = req.event;
   const { title, message } = req.body;
 
-  if (!title || !message) {
+  if (!title || !String(title).trim() || !message || !String(message).trim()) {
     return next(new AppError('Announcement title and message are required.', 400));
   }
+
+  const cleanTitle = String(title).trim();
+  const cleanMessage = String(message).trim();
 
   // Include eligible REGISTERED and ATTENDED participants, exclude CANCELLED
   const registrations = await Registration.find({
@@ -442,9 +738,9 @@ export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
     status: { $in: ['REGISTERED', 'ATTENDED'] }
   }).select('studentId');
 
-  // De-duplicate recipient student IDs
   const recipientIds = [...new Set(registrations.map((r) => r.studentId.toString()))];
 
+  // Always record announcement attempt only when recipients exist, OR report honest 0 delivery
   if (recipientIds.length === 0) {
     return res.status(200).json({
       success: true,
@@ -455,21 +751,20 @@ export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
 
   const notifications = recipientIds.map((studentId) => ({
     recipientId: studentId,
-    title: `Announcement: ${event.title} - ${title}`,
-    message,
+    title: `Announcement: ${event.title} - ${cleanTitle}`,
+    message: cleanMessage,
     type: 'ANNOUNCEMENT',
     redirectUrl: `/events/${event.slug || event._id}`
   }));
 
   await Notification.insertMany(notifications);
 
-  // Persist announcement history on the Event document
   if (!Array.isArray(event.announcements)) {
     event.announcements = [];
   }
   event.announcements.push({
-    title,
-    message,
+    title: cleanTitle,
+    message: cleanMessage,
     sentBy: req.user._id,
     sentAt: new Date(),
     recipientCount: recipientIds.length
@@ -479,7 +774,7 @@ export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
   res.status(200).json({
     success: true,
     recipientCount: recipientIds.length,
-    message: `Announcement broadcasted to ${recipientIds.length} eligible participants.`
+    message: `Announcement broadcasted to ${recipientIds.length} eligible participant${recipientIds.length === 1 ? '' : 's'}.`
   });
 });
 
@@ -487,23 +782,25 @@ export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
  * Get previously sent announcements for an event (EN-007)
  */
 export const getEventAnnouncements = catchAsync(async (req, res) => {
-  const event = req.event;
+  const event = await Event.findById(req.event._id).populate('announcements.sentBy', 'fullName email');
   res.status(200).json({
     success: true,
     data: {
-      announcements: event.announcements || []
+      announcements: (event?.announcements || []).slice().sort((a, b) => new Date(b.sentAt) - new Date(a.sentAt))
     }
   });
 });
 
 /**
- * Event-specific attendance turnout and feedback analytics (EN-009)
+ * Event-specific attendance turnout and feedback analytics (EN-009, GC-015)
  */
 export const getEventAnalytics = catchAsync(async (req, res) => {
   const event = req.event;
+  const now = new Date();
+  const isEventCompleted = event.status === EVENT_STATUS.COMPLETED || new Date(event.endDate) <= now;
 
   const [
-    totalRegistered,
+    totalEligible,
     totalAttended,
     totalCancelled,
     feedbackStats,
@@ -546,9 +843,9 @@ export const getEventAnalytics = catchAsync(async (req, res) => {
     ])
   ]);
 
-  const turnoutPercentage = totalRegistered > 0 ? Number(((totalAttended / totalRegistered) * 100).toFixed(1)) : 0;
-  const remainingSeats = Math.max(0, (event.maxCapacity || 0) - totalRegistered);
-  const absentCount = event.status === EVENT_STATUS.COMPLETED ? Math.max(0, totalRegistered - totalAttended) : 0;
+  const attendanceRate = totalEligible > 0 ? Number(((totalAttended / totalEligible) * 100).toFixed(1)) : 0;
+  const remainingSeats = Math.max(0, (event.maxCapacity || 0) - totalEligible);
+  const absentCount = isEventCompleted ? Math.max(0, totalEligible - totalAttended) : 0;
   const avgRating = feedbackStats[0] ? Number(feedbackStats[0].avgRating.toFixed(1)) : 0;
   const totalFeedback = feedbackStats[0] ? feedbackStats[0].totalReviews : 0;
 
@@ -557,17 +854,153 @@ export const getEventAnalytics = catchAsync(async (req, res) => {
     data: {
       eventId: event._id,
       title: event.title,
+      status: event.status,
+      isCompleted: isEventCompleted,
       maxCapacity: event.maxCapacity,
-      registeredCount: totalRegistered,
+      registeredCount: totalEligible,
+      eligibleRegistrations: totalEligible,
       attendedCount: totalAttended,
       cancelledCount: totalCancelled,
       remainingSeats,
       absentCount,
-      turnoutPercentage,
-      attendanceRate: turnoutPercentage,
+      turnoutPercentage: attendanceRate,
+      attendanceRate,
       averageRating: avgRating,
       totalFeedback,
       departmentBreakdown
     }
+  });
+});
+
+/**
+ * Manage event-specific temporary organizer & attendance volunteer assignments (GC-003, GC-012)
+ */
+export const getEventTeamAssignments = catchAsync(async (req, res) => {
+  const event = await Event.findById(req.event._id)
+    .populate('teamAssignments.userId', 'fullName email department universityRollNo')
+    .populate('teamAssignments.assignedBy', 'fullName email');
+
+  res.status(200).json({
+    success: true,
+    data: event?.teamAssignments || []
+  });
+});
+
+export const assignEventTeamMember = catchAsync(async (req, res, next) => {
+  const event = req.event;
+  const { email, userId, role, designation, expiresAt, permissions } = req.body;
+
+  if (!['TEMP_ORGANIZER', 'VOLUNTEER'].includes(role)) {
+    return next(new AppError('Event assignment role must be TEMP_ORGANIZER or VOLUNTEER.', 400));
+  }
+
+  const targetUser = userId
+    ? await User.findById(userId)
+    : await User.findOne({ email: String(email || '').trim().toLowerCase() });
+
+  if (!targetUser) {
+    return next(new AppError('Target student or user account not found.', 404));
+  }
+
+  if (!targetUser.isEmailVerified || !targetUser.isActive) {
+    return next(new AppError('Only verified, active accounts can be assigned event responsibilities.', 400));
+  }
+
+  let parsedExpiry;
+  if (expiresAt) {
+    parsedExpiry = new Date(expiresAt);
+    if (Number.isNaN(parsedExpiry.getTime())) {
+      return next(new AppError('Invalid expiration date.', 400));
+    }
+  }
+
+  const allowedExtras =
+    role === 'VOLUNTEER'
+      ? ['SCAN_ATTENDANCE', 'VIEW_ROSTER', 'EXPORT_CSV']
+      : ['EDIT_EVENT', 'SUBMIT_EVENT', 'MANAGE_MEDIA', 'VIEW_ROSTER', 'EXPORT_CSV', 'SCAN_ATTENDANCE', 'SEND_ANNOUNCEMENTS', 'VIEW_ANALYTICS', 'VIEW_UNPUBLISHED'];
+
+  const sanitizedPerms = Array.isArray(permissions) && permissions.length > 0
+    ? permissions.filter((p) => allowedExtras.includes(p))
+    : undefined;
+
+  const existingIdx = (event.teamAssignments || []).findIndex(
+    (a) => a.userId.toString() === targetUser._id.toString()
+  );
+
+  const entry = {
+    userId: targetUser._id,
+    role,
+    designation: designation?.trim() || (role === 'VOLUNTEER' ? 'Attendance Volunteer' : 'Temporary Event Organizer'),
+    permissions: sanitizedPerms,
+    expiresAt: parsedExpiry,
+    assignedBy: req.user._id,
+    status: 'ACTIVE',
+    assignedAt: new Date()
+  };
+
+  if (existingIdx >= 0) {
+    event.teamAssignments[existingIdx] = entry;
+  } else {
+    event.teamAssignments.push(entry);
+  }
+
+  await event.save({ validateModifiedOnly: true });
+
+  await Notification.create({
+    recipientId: targetUser._id,
+    title: `Event Assignment: ${event.title}`,
+    message: `You have been assigned as ${entry.designation} (${role.replace('_', ' ')}) for "${event.title}".`,
+    type: 'ANNOUNCEMENT',
+    redirectUrl: role === 'VOLUNTEER' ? `/organizer/events/${event._id}/scanner` : `/organizer/dashboard`
+  });
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: targetUser._id,
+    targetEventId: event._id,
+    targetClubId: event.clubRef,
+    category: 'EVENT_TEAM',
+    action: 'EVENT_ASSIGNMENT_GRANTED',
+    scope: `EVENT:${event._id}`,
+    metadata: {
+      eventTitle: event.title,
+      role,
+      expiresAt: parsedExpiry || null
+    }
+  });
+
+  res.status(200).json({
+    success: true,
+    message: `${targetUser.fullName} assigned as ${entry.designation} for ${event.title}.`,
+    data: event.teamAssignments
+  });
+});
+
+export const revokeEventTeamMember = catchAsync(async (req, res, next) => {
+  const event = req.event;
+  const { userId } = req.params;
+
+  const assignment = (event.teamAssignments || []).find((a) => a.userId.toString() === userId);
+  if (!assignment) {
+    return next(new AppError('Team assignment not found for this event.', 404));
+  }
+
+  assignment.status = 'REVOKED';
+  await event.save({ validateModifiedOnly: true });
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: userId,
+    targetEventId: event._id,
+    targetClubId: event.clubRef,
+    category: 'EVENT_TEAM',
+    action: 'EVENT_ASSIGNMENT_REVOKED',
+    scope: `EVENT:${event._id}`,
+    metadata: { eventTitle: event.title, previousRole: assignment.role }
+  });
+
+  res.status(200).json({
+    success: true,
+    message: 'Event assignment revoked immediately.'
   });
 });

@@ -12,12 +12,14 @@ export const EventDirectoryPage = () => {
   const { campusConfig } = useCampusConfig();
 
   const [events, setEvents] = useState([]);
+  const [clubs, setClubs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [pagination, setPagination] = useState({ currentPage: 1, totalPages: 1, totalItems: 0 });
 
   const currentCategory = searchParams.get('category') || 'All';
   const currentDepartment = searchParams.get('department') || 'All';
+  const currentClubId = searchParams.get('clubId') || 'All';
   const currentSearch = searchParams.get('search') || '';
   const currentUpcoming = searchParams.get('upcoming') || 'true';
   const currentDateFrom = searchParams.get('dateFrom') || '';
@@ -27,6 +29,10 @@ export const EventDirectoryPage = () => {
   const categories = ['All', ...(campusConfig.eventCategories || ['Technical', 'Hackathon', 'Cultural', 'Sports', 'Workshop', 'Seminar'])];
   const departments = ['All', ...(campusConfig.departments || []).filter((d) => d !== 'Administration')];
 
+  useEffect(() => {
+    api.get('/clubs').then((res) => setClubs(res.data?.data || [])).catch(() => {});
+  }, []);
+
   const fetchEvents = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -34,6 +40,7 @@ export const EventDirectoryPage = () => {
       const queryParams = new URLSearchParams();
       if (currentCategory !== 'All') queryParams.append('category', currentCategory);
       if (currentDepartment !== 'All') queryParams.append('department', currentDepartment);
+      if (currentClubId !== 'All') queryParams.append('clubId', currentClubId);
       if (currentSearch) queryParams.append('search', currentSearch);
       if (currentUpcoming === 'true') queryParams.append('upcoming', 'true');
       if (currentDateFrom) queryParams.append('dateFrom', currentDateFrom);
@@ -49,7 +56,7 @@ export const EventDirectoryPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [currentCategory, currentDepartment, currentSearch, currentUpcoming, currentDateFrom, currentDateTo, currentPage]);
+  }, [currentCategory, currentDepartment, currentClubId, currentSearch, currentUpcoming, currentDateFrom, currentDateTo, currentPage]);
 
   useEffect(() => {
     fetchEvents();
@@ -58,7 +65,7 @@ export const EventDirectoryPage = () => {
   const updateParam = (key, val) => {
     const next = new URLSearchParams(searchParams);
     if (!val || val === 'All') {
-      if (key === 'category' || key === 'department') next.delete(key);
+      if (key === 'category' || key === 'department' || key === 'clubId') next.delete(key);
       else next.set(key, val);
     } else {
       next.set(key, val);
@@ -86,7 +93,7 @@ export const EventDirectoryPage = () => {
         {/* Filter & Search Bar */}
         <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm mb-8 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-            <div className="md:col-span-5 relative">
+            <div className="md:col-span-4 relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -103,7 +110,7 @@ export const EventDirectoryPage = () => {
               />
             </div>
 
-            <div className="md:col-span-3">
+            <div className="md:col-span-2">
               <select
                 value={currentDepartment}
                 onChange={(e) => updateParam('department', e.target.value)}
@@ -112,6 +119,20 @@ export const EventDirectoryPage = () => {
               >
                 {departments.map((d) => (
                   <option key={d} value={d}>{d === 'All' ? 'All Departments' : d}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-2">
+              <select
+                value={currentClubId}
+                onChange={(e) => updateParam('clubId', e.target.value)}
+                aria-label="Filter by Club"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-academic-blue"
+              >
+                <option value="All">All Clubs</option>
+                {clubs.map((c) => (
+                  <option key={c._id} value={c._id}>{c.name}</option>
                 ))}
               </select>
             </div>

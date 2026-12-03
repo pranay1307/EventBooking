@@ -66,3 +66,15 @@ export const apiLimiter = rateLimit({
     message: 'Too many requests from this IP, please try again later.'
   }
 });
+
+export const mediaUploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+  message: {
+    success: false,
+    message: 'Too many media upload requests. Please wait a few minutes before uploading again.'
+  }
+});

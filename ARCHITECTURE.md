@@ -1,10 +1,9 @@
-﻿# System Architecture & Technical Design Document
+# System Architecture & Technical Design Document
 ## EventNest — Campus Event Management Platform for KIET Group of Institutions
 
-**Document Version:** 1.1.0  
+**Document Version:** 2.0.0  
 **Authors:** Senior Software Architect & Security Engineer  
-**Target Portfolio Profile:** SDE-1 Production-Grade Full-Stack Showcase  
-**Status:** Under Review (Awaiting Stakeholder Sign-Off)
+**Status:** Production-Hardened (Gap Closure Complete)  
 
 ---
 
@@ -12,15 +11,13 @@
 
 EventNest is structured as a decoupled, multi-tier Client-Server architecture operating over a stateless RESTful HTTP interface. It follows a clean monolithic MVC + Service pattern in Node.js/Express, paired with a React 18 Single Page Application (SPA) bundled via Vite.
 
-The architecture emphasizes **engineering rigor suitable for an SDE-1 portfolio project**: strict privilege controls, cryptographic token security, ACID transactions for concurrency safety, and clean separation of concerns, while intentionally avoiding unnecessary enterprise complexities like microservices or distributed queues.
-
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                             CLIENT TIER (BROWSER)                           │
 │  React 18 SPA (Vite) + Tailwind CSS + Axios Interceptors                    │
-│  ├── Student UI (Discovery, QR Passes, Feedback)                           │
-│  ├── Organizer UI (Proposal Studio, Attendee Roster, Camera QR Scanner)     │
-│  └── Admin UI (Approval Desk, Venue Conflict Inspector, User Role Manager)  │
+│  ├── Student UI (Discovery, Club Directory, QR Passes, Completed Feedback)  │
+│  ├── Organizer / Club Head / Volunteer UI (/organizer/*, /club-head/*)     │
+│  └── Admin UI (Approval Desk, Venue OCC, Clubs, Campus Config, Audit Logs)  │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │ HTTPS / REST (JSON)
                                        │ Authorization: Bearer <Access_Token>
@@ -28,32 +25,33 @@ The architecture emphasizes **engineering rigor suitable for an SDE-1 portfolio 
 ┌──────────────────────────────────────▼──────────────────────────────────────┐
 │                    API GATEWAY / MIDDLEWARE PIPELINE                        │
 │  ├── Helmet (Security Headers) & Strict CORS Policy                         │
-│  ├── Rate Limiters (Auth: 5/15m, Global: 300/15m)                           │
-│  ├── JSON Body Parser & Sanitization                                        │
-│  ├── `verifyToken` (JWT Access Token Guard)                                 │
-│  ├── `requireVerifiedEmail` (Gate for event registration)                   │
-│  ├── `authorizeRoles('Student', 'Organizer', 'Admin')`                      │
-│  └── `checkEventOwnership` (Enforces IDOR defense on Organizer APIs)        │
+│  ├── Rate Limiters (Auth, Media Upload, Global)                             │
+│  ├── JSON Body Parser & Regex/Input Sanitization (`escapeRegex`)            │
+│  ├── `verifyToken` (JWT Access Token Guard + Session Validation)            │
+│  ├── `requireVerifiedEmail` (Gate for event registration & protected ops)   │
+│  ├── `requireOrganizerCapability` / `requireClubHeadCapability` / Roles     │
+│  └── `checkEventAction` / `checkClubOwnership` (`authorizationService`)     │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │
 ┌──────────────────────────────────────▼──────────────────────────────────────┐
 │                APPLICATION / BUSINESS LOGIC LAYER (MVC + SERVICE)           │
-│  ├── Controllers (Input Extraction, HTTP Mapping, Standard JSON Envelopes)  │
+│  ├── Controllers (Auth, Event, Club, Invitation, Media, Reg, Admin, Config) │
 │  └── Services (Domain Logic & Persistence Coordination):                    │
-│       ├── AuthService (Bcrypt, JWT Signing, Refresh Token Rotation)         │
-│       ├── EmailService (Crypto Verification Tokens, SMTP/Nodemailer)        │
-│       ├── EventService (Lifecycle State Machine, Proposal Resubmissions)    │
-│       ├── VenueService (Simplified Interval Overlap Detection)              │
-│       ├── RegistrationService (ACID MongoDB Session Transactions)           │
-│       └── QRScannerService (HMAC-SHA256 Signing & Atomic Check-in)          │
+│       ├── authorizationService (Scoped RBAC, Expiration & Capability Eval)  │
+│       ├── cloudinaryService (Magic-Byte & Dimension Validation, CDN Upload) │
+│       ├── emailService (HMAC OTPs, Invitations, Tracked EmailDeliveryLog)   │
+│       ├── qrService (HMAC-SHA256 Signing & Atomic Gate Check-In)            │
+│       └── venueService / transactionService (OCC & ACID Sessions)           │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │ Mongoose ODM 8.x
 ┌──────────────────────────────────────▼──────────────────────────────────────┐
 │                            DATA PERSISTENCE TIER                            │
 │  MongoDB Atlas (Replica Set with Multi-Document ACID Transactions)          │
-│  ├── Collections: Users, Venues, Events, Registrations, Logs, Feedback      │
-│  ├── Compound Unique Index on { eventId: 1, studentId: 1 }                  │
-│  └── Transactional Sessions for Seat Reservations & Venue Approvals        │
+│  ├── Collections: User, Session, CampusConfig, Club, ClubMembership,        │
+│  │   OrganizerInvitation, Venue, Event, Registration, MediaAsset,           │
+│  │   Notification, Feedback, ApprovalLog, AuditLog, EmailDeliveryLog        │
+│  ├── Partial & Compound Unique Indexes (RollNo, Pending Invites, Regs)      │
+│  └── Transactional Sessions for Registrations, Invites & Admin Guards       │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 

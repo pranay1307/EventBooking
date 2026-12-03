@@ -22,7 +22,7 @@ import {
 import { useAuth } from '../../context/AuthContext.jsx';
 
 export const DashboardLayout = () => {
-  const { user, isOrganizer, isAdmin, logout } = useAuth();
+  const { user, isOrganizer, isClubHead, isScannerAuthorized, isAdmin, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -46,9 +46,24 @@ export const DashboardLayout = () => {
 
   const organizerNav = [
     { name: 'Organizer Hub', path: '/organizer/dashboard', icon: LayoutDashboard },
-    { name: 'Club Leadership', path: '/organizer/clubs', icon: Shield },
+    ...(isClubHead ? [{ name: 'Club Leadership', path: '/club-head/dashboard', icon: Shield }] : []),
     { name: 'Create Proposal', path: '/organizer/events/new', icon: PlusCircle },
     { name: 'Manage Events', path: '/organizer/events', icon: Calendar },
+    { name: 'Gate Scanner', path: '/organizer/scanner', icon: QrCode },
+    { name: 'My Profile', path: '/student/profile', icon: User }
+  ];
+
+  const clubHeadNav = [
+    { name: 'Club Head Hub', path: '/club-head/dashboard', icon: Shield },
+    ...(isOrganizer ? [{ name: 'Organizer Hub', path: '/organizer/dashboard', icon: LayoutDashboard }] : []),
+    ...(isOrganizer ? [{ name: 'Create Proposal', path: '/organizer/events/new', icon: PlusCircle }] : []),
+    ...(isOrganizer ? [{ name: 'Manage Events', path: '/organizer/events', icon: Calendar }] : []),
+    { name: 'My Profile', path: '/student/profile', icon: User }
+  ];
+
+  const volunteerScannerNav = [
+    { name: 'Gate Scanner Hub', path: '/organizer/scanner', icon: QrCode },
+    { name: 'Student Overview', path: '/student/dashboard', icon: LayoutDashboard },
     { name: 'My Profile', path: '/student/profile', icon: User }
   ];
 
@@ -65,6 +80,10 @@ export const DashboardLayout = () => {
   let currentNav = studentNav;
   if (location.pathname.startsWith('/admin') && isAdmin) {
     currentNav = adminNav;
+  } else if ((location.pathname.startsWith('/club-head') || location.pathname === '/organizer/clubs') && isClubHead) {
+    currentNav = clubHeadNav;
+  } else if (location.pathname.startsWith('/organizer') && !isOrganizer && isScannerAuthorized) {
+    currentNav = volunteerScannerNav;
   } else if (location.pathname.startsWith('/organizer') && isOrganizer) {
     currentNav = organizerNav;
   }
@@ -79,6 +98,7 @@ export const DashboardLayout = () => {
         </Link>
         <button
           onClick={() => setSidebarOpen(!sidebarOpen)}
+          aria-label="Toggle sidebar navigation"
           className="p-1 rounded text-slate-300 hover:text-white"
         >
           {sidebarOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
@@ -106,13 +126,25 @@ export const DashboardLayout = () => {
           <div className="p-4 bg-slate-900/60 border-b border-slate-800">
             <div className="text-xs font-bold text-white truncate">{user?.fullName}</div>
             <div className="text-[11px] text-slate-400 truncate">{user?.email}</div>
-            <div className="mt-1.5 inline-block text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-blue-900/50 text-blue-300 border border-blue-800">
-              Role: {user?.role}
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              <span className="inline-block text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-blue-900/50 text-blue-300 border border-blue-800">
+                {user?.role}
+              </span>
+              {isClubHead && !isAdmin && (
+                <span className="inline-block text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-indigo-900/60 text-indigo-200 border border-indigo-700">
+                  Club Head
+                </span>
+              )}
+              {isScannerAuthorized && !isOrganizer && (
+                <span className="inline-block text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-200 border border-emerald-700">
+                  Volunteer
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Portal Switcher for Elevated Users */}
-          {(isOrganizer || isAdmin) && (
+          {/* Portal Switcher for Multi-Role & Scoped Capability Users (EN-001C, GC-006) */}
+          {(isOrganizer || isClubHead || isScannerAuthorized || isAdmin) && (
             <div className="p-2 border-b border-slate-800 flex flex-wrap gap-1 text-[11px]">
               <Link
                 to="/student/dashboard"
@@ -126,10 +158,34 @@ export const DashboardLayout = () => {
                 <Link
                   to="/organizer/dashboard"
                   className={`px-2 py-1 rounded ${
-                    location.pathname.startsWith('/organizer') ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
+                    location.pathname.startsWith('/organizer') && location.pathname !== '/organizer/clubs'
+                      ? 'bg-slate-800 text-white font-bold'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   Organizer
+                </Link>
+              )}
+              {isClubHead && (
+                <Link
+                  to="/club-head/dashboard"
+                  className={`px-2 py-1 rounded ${
+                    location.pathname.startsWith('/club-head') || location.pathname === '/organizer/clubs'
+                      ? 'bg-slate-800 text-white font-bold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Club Head
+                </Link>
+              )}
+              {isScannerAuthorized && !isOrganizer && (
+                <Link
+                  to="/organizer/scanner"
+                  className={`px-2 py-1 rounded ${
+                    location.pathname.includes('scanner') ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Scanner
                 </Link>
               )}
               {isAdmin && (

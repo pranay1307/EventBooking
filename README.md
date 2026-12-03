@@ -1,4 +1,4 @@
-﻿# EventNest — Campus Event Management Platform
+# EventNest — Campus Event Management Platform
 
 > A full-stack, database-driven MERN application for institutional event scheduling, proposal governance, transactional ticketing, six-digit OTP verification, and cryptographic gate attendance.
 
@@ -15,12 +15,13 @@
 
 **EventNest** eliminates fragmented campus event coordination—overlapping hall reservations, unverified rosters, ticket reuse, and manual spreadsheet tracking—through one database-backed web portal.
 
-Institutional identity, allowed email domains, departments, academic years, sections, event categories, ticket prefixes, and contact details are served dynamically from MongoDB (`CampusConfig`) and editable by authorized administrators (`PUT /api/v1/admin/config`).
+Institutional identity, branding (`branding.collegeLogoUrl`), allowed email domains, courses, departments, academic years, sections, event categories, ticket prefixes, and contact details are served dynamically from MongoDB (`CampusConfig`) and editable by authorized administrators (`PUT /api/v1/admin/config`).
 
-### Three-Tier Role Architecture
-1. **Student:** Registers with strict 3-tier validation (all academic fields mandatory), verifies ownership via a **6-digit email OTP**, discovers approved campus events, claims ACID-protected digital passes, views scannable HMAC-signed QR passes, cancels/re-registers with fresh credentials, manages notifications, and submits verified attendee feedback.
-2. **Event Organizer (Club Lead / Faculty):** Promoted explicitly by an Admin. Creates `DRAFT` proposals, edits drafts, checks live venue interval availability, submits proposals (`PENDING_APPROVAL`), revises and resubmits `REJECTED` proposals, broadcasts announcements, manages attendee rosters with DB-filtered search and formula-safe CSV exports, and checks attendees in via live browser QR scanner or atomic roll-number fallback.
-3. **College Admin (Dean / Administration):** Manages campus venues & booking schedules, approves or rejects proposals using Optimistic Concurrency Control (`Venue.bookingVersion`), promotes/demotes user roles, suspends accounts with instant session revocation, configures institutional settings, views live participation analytics, and inspects immutable audit logs.
+### Multi-Role & Scoped Capability Architecture
+EventNest preserves each user's base `role` (`Student`, `Organizer`, `Admin`) while computing scoped `capabilities` (`canAccessOrganizerStudio`, `canAccessClubHeadDashboard`, `canAccessVolunteerScanner`, `canAccessAdminPanel`) across active, non-expired club memberships and event assignments:
+1. **Student:** Registers with strict 3-tier validation (dynamic course/department/year/section fields), verifies ownership via a **6-digit email OTP**, discovers approved campus events and clubs, claims ACID-protected digital passes, views scannable HMAC-signed QR passes, cancels/re-registers with fresh credentials, manages paginated notifications, and submits feedback after event completion (`COMPLETED`).
+2. **Club Head / Organizer / Temporary Event Organizer / Attendance Volunteer:** Scoped by `ClubMembership` (`CLUB_HEAD`, `ORGANIZER`, `TEMP_ORGANIZER`, `VOLUNTEER`) and `Event.teamAssignments` with immediate expiration enforcement. Manages club rosters, invites members via atomic `OrganizerInvitation` links, creates/edits `DRAFT` proposals, uploads verified Cloudinary posters/galleries (`MediaAsset`), broadcasts announcements, manages attendee rosters with DB-filtered search and formula-safe CSV exports, and checks attendees in via `/organizer/scanner` or atomic roll-number fallback.
+3. **College Admin:** Manages campus venues & booking schedules, approves or rejects proposals using Optimistic Concurrency Control (`Venue.bookingVersion`), creates/manages clubs, assigns/revokes user roles with last-admin transactional protection, suspends/reactivates accounts with tracked `EmailDeliveryLog` notifications and instant session revocation, configures institutional settings & branding, views live participation analytics, and inspects immutable `AuditLog` entries.
 
 ---
 
@@ -30,7 +31,9 @@ Institutional identity, allowed email domains, departments, academic years, sect
 - **Six-Digit Email OTP Engine:** Cryptographically random 6-digit OTPs (`crypto.randomInt`) protected with HMAC-SHA256 digests (`OTP_SECRET` + user + challenge ID), 5-minute TTL, max 5 wrong attempts, 60-second resend cooldown, constant-time `crypto.timingSafeEqual` verification, and atomic single-use consumption.
 - **Real Nodemailer SMTP Delivery:** Sends real emails whenever `EMAIL_MODE=smtp` (including during `NODE_ENV=development`) over STARTTLS (port 587) without silent fallback. Includes `npm --prefix server run verify:smtp`.
 - **Concurrency-Safe Session Model (`Session` + JWT):** Short-lived Access Tokens (`15m`) bound to a revocable `Session` ID (`sid`) paired with `HttpOnly`, `SameSite=Lax` Refresh Tokens (`REFRESH_TOKEN_EXPIRES_IN`). Atomic `findOneAndUpdate` rotation includes a 5-second concurrent-request grace window and revokes the entire session family upon replay theft.
-- **ACID Multi-Document Transactions & Venue OCC:** Event seat reservations/cancellations run inside `session.withTransaction()` with atomic seat decrements/increments; proposal approvals enforce mathematical interval non-overlap ($S_1 < E_2 \land E_1 > S_2$) and atomic `Venue.bookingVersion` checks.
+- **Cloudinary Media Ownership & Binary Validation (`MediaAsset`):** Uploads validate magic bytes and image dimensions before uploading to Cloudinary; deletions and replacements require resource-scoped ownership and block destroying referenced assets (`409 Conflict`).
+- **Centralized Scoped Authorization (`authorizationService`):** Enforces active club status, unexpired temporary teams, non-revoked memberships, event-specific `teamAssignments`, and deny-by-default permissions (`PERMISSION_MATRIX.md`).
+- **ACID Multi-Document Transactions & Venue OCC:** Event seat reservations/cancellations and invitation acceptances run inside `session.withTransaction()`; proposal approvals enforce mathematical interval non-overlap ($S_1 < E_2 \land E_1 > S_2$) and atomic `Venue.bookingVersion` checks.
 - **Cryptographic Gate Verification:** QR hashes bind `(regId, eventId, studentRoll, ticketVersion)` via HMAC-SHA256 (`QR_SIGNING_SECRET`). Re-registering after cancellation increments `ticketVersion` so old cancelled QR passes can never be reused.
 
 ---
@@ -87,11 +90,10 @@ ADMIN_DEPARTMENT=Administration
 | :--- | :--- | :--- |
 | **Install dependencies** | `npm install` | Installs monorepo root, `server`, and `client` workspaces |
 | **Verify Gmail SMTP** | `npm --prefix server run verify:smtp` | Tests TCP + STARTTLS + authentication cleanly |
-| **Create Admin account** | `npm --prefix server run seed:admin` | Idempotent bootstrap using `ADMIN_*` env variables |
-| **Seed demo campus data** | `npm --prefix server run seed:demo` | Populates demo venues, users, events, passes, notifications |
-| **Start Backend API** | `npm --prefix server run dev` | Starts Express server on port `5000` |
-| **Start Frontend SPA** | `npm --prefix client run dev` | Starts Vite dev server on port `5173` with `/api` proxy |
-| **Run All Automated Tests** | `npm --prefix server test` | Runs unit tests + live Express integration tests on isolated `EventNest_integration_test` DB |
+| **Verify Cloudinary** | `npm --prefix server run verify:cloudinary` | Tests Cloudinary API connectivity cleanly |
+| **Run Unit Tests** | `npm --prefix server run test:unit` | Runs backend unit tests |
+| **Run Integration Tests** | `npm --prefix server run test:integration` | Runs Express integration suites against isolated `eventnext_integration_test` DB |
+| **Lint Frontend** | `npm --prefix client run lint` | Runs ESLint across `client/src` |
 | **Build Frontend** | `npm --prefix client run build` | Builds optimized Vite production bundle in `client/dist/` |
 
 ---

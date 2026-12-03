@@ -1,13 +1,95 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import api, { setAccessToken, requestTokenRefresh } from '../services/api.js';
+import api, { setAccessToken, requestTokenRefresh, broadcastAuthEvent, subscribeAuthSync } from '../services/api.js';
 
 const AuthContext = createContext(null);
+
+export const LAST_DASHBOARD_KEY = 'eventnest_last_dashboard';
+export const ACTIVE_ROLE_KEY = 'eventnest_active_role';
+
+/**
+ * Computes safe frontend portal booleans strictly from server-returned capabilities + user.role
+ */
+export const deriveCapabilityFlags = (user) => {
+  if (!user) {
+    return {
+      isAdmin: false,
+      isClubHead: false,
+      isOrganizer: false,
+      isScannerAuthorized: false,
+      authorizedDashboards: []
+    };
+  }
+
+  const caps = user.capabilities;
+  if (caps) {
+    return {
+      isAdmin: Boolean(caps.isAdmin),
+      isClubHead: Boolean(caps.canAccessClubHeadPortal),
+      isOrganizer: Boolean(caps.canAccessOrganizerPortal),
+      isScannerAuthorized: Boolean(caps.canAccessScanner),
+      authorizedDashboards: Array.isArray(caps.authorizedDashboards) ? caps.authorizedDashboards : ['/student/dashboard']
+    };
+  }
+
+  // Fallback for legacy payloads
+  const isAdmin = user.role === 'Admin';
+  const isOrganizer = user.role === 'Organizer' || isAdmin;
+  const dashboards = ['/student/dashboard'];
+  if (isOrganizer) dashboards.push('/organizer/dashboard');
+  if (isAdmin) {
+    dashboards.push('/club-head/dashboard', '/admin/dashboard');
+  }
+  return {
+    isAdmin,
+    isClubHead: isAdmin,
+    isOrganizer,
+    isScannerAuthorized: isOrganizer,
+    authorizedDashboards: dashboards
+  };
+};
+
+export const isPathAuthorizedForUser = (user, pathname) => {
+  if (!user || !pathname) return false;
+  const { isAdmin, isClubHead, isOrganizer, isScannerAuthorized } = deriveCapabilityFlags(user);
+
+  if (pathname.startsWith('/admin')) return isAdmin;
+  if (pathname.startsWith('/club-head') || pathname.startsWith('/organizer/clubs')) return isClubHead;
+  if (/^\/organizer\/events\/[^/]+\/scanner/.test(pathname) || pathname.startsWith('/organizer/scanner')) {
+    return isScannerAuthorized;
+  }
+  if (pathname.startsWith('/organizer')) return isOrganizer;
+  if (pathname.startsWith('/student') || pathname.startsWith('/notifications')) return true;
+  return true;
+};
+
+export const getDefaultDashboardForUser = (user) => {
+  if (!user) return '/login';
+  const { isAdmin, isClubHead, isOrganizer, isScannerAuthorized } = deriveCapabilityFlags(user);
+  if (isAdmin) return '/admin/dashboard';
+  if (isOrganizer) return '/organizer/dashboard';
+  if (isClubHead) return '/club-head/dashboard';
+  if (isScannerAuthorized) return '/organizer/scanner';
+  return '/student/dashboard';
+};
+
+export const getPreferredDashboardForUser = (user) => {
+  if (!user) return '/login';
+  try {
+    const saved = localStorage.getItem(LAST_DASHBOARD_KEY);
+    if (saved && saved.includes('dashboard') && isPathAuthorizedForUser(user, saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage access issues
+  }
+  return getDefaultDashboardForUser(user);
+};
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeRole, setActiveRole] = useState(() => {
-    return localStorage.getItem('eventnest_active_role') || null;
+    return localStorage.getItem(ACTIVE_ROLE_KEY) || null;
   });
 
   // Rehydrate session on mount via centralized single-flight token refresh (EN-001A, EN-001B)
@@ -40,8 +122,18 @@ export const AuthProvider = ({ children }) => {
 
     initAuth();
 
+    const unsubscribe = subscribeAuthSync((msg) => {
+      if (msg.type === 'LOGOUT' && isMounted) {
+        setAccessToken(null);
+        setUser(null);
+      } else if (msg.type === 'LOGIN' && isMounted) {
+        initAuth();
+      }
+    });
+
     return () => {
       isMounted = false;
+      unsubscribe();
     };
   }, []);
 
@@ -64,8 +156,9 @@ export const AuthProvider = ({ children }) => {
     setUser(data.data.user);
     if (data.data.user?.role) {
       setActiveRole(data.data.user.role);
-      localStorage.setItem('eventnest_active_role', data.data.user.role);
+      localStorage.setItem(ACTIVE_ROLE_KEY, data.data.user.role);
     }
+    broadcastAuthEvent('LOGIN');
     return data;
   };
 
@@ -82,20 +175,25 @@ export const AuthProvider = ({ children }) => {
     } finally {
       setAccessToken(null);
       setUser(null);
-      localStorage.removeItem('eventnest_active_role');
-      localStorage.removeItem('eventnest_last_dashboard');
+      localStorage.removeItem(ACTIVE_ROLE_KEY);
+      localStorage.removeItem(LAST_DASHBOARD_KEY);
+      broadcastAuthEvent('LOGOUT');
     }
   };
 
   const switchActiveRole = (role) => {
+    const flags = deriveCapabilityFlags(user);
+    const allowed =
+      role === 'Student' ||
+      (role === 'Organizer' && flags.isOrganizer) ||
+      (role === 'ClubHead' && flags.isClubHead) ||
+      (role === 'Admin' && flags.isAdmin);
+    if (!allowed) return;
     setActiveRole(role);
-    localStorage.setItem('eventnest_active_role', role);
+    localStorage.setItem(ACTIVE_ROLE_KEY, role);
   };
 
-  // Determine authorized roles for this account
-  const isOrganizer = user?.role === 'Organizer' || user?.role === 'Admin' || user?.role === 'ClubHead';
-  const isClubHead = user?.role === 'ClubHead' || user?.role === 'Admin';
-  const isAdmin = user?.role === 'Admin';
+  const flags = deriveCapabilityFlags(user);
 
   return (
     <AuthContext.Provider
@@ -103,10 +201,13 @@ export const AuthProvider = ({ children }) => {
         user,
         loading,
         isAuthenticated: !!user,
+        capabilities: user?.capabilities || null,
         activeRole: activeRole || user?.role || 'Student',
-        isOrganizer,
-        isClubHead,
-        isAdmin,
+        isOrganizer: flags.isOrganizer,
+        isClubHead: flags.isClubHead,
+        isAdmin: flags.isAdmin,
+        isScannerAuthorized: flags.isScannerAuthorized,
+        authorizedDashboards: flags.authorizedDashboards,
         login,
         register,
         logout,

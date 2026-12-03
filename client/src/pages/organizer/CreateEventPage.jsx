@@ -5,6 +5,7 @@ import api from '../../services/api.js';
 import { useCampusConfig } from '../../context/ConfigContext.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { ImageUpload } from '../../components/common/ImageUpload.jsx';
+import { GalleryUpload } from '../../components/common/GalleryUpload.jsx';
 
 export const CreateEventPage = () => {
   const navigate = useNavigate();
@@ -20,6 +21,11 @@ export const CreateEventPage = () => {
     clubId: '',
     venueId: '',
     bannerUrl: '',
+    posterUrl: '',
+    posterPublicId: '',
+    logoUrl: '',
+    logoPublicId: '',
+    gallery: [],
     startDate: '',
     endDate: '',
     registrationDeadline: '',
@@ -111,7 +117,12 @@ export const CreateEventPage = () => {
         ...formData,
         title: formData.title.trim(),
         description: formData.description.trim(),
-        bannerUrl: formData.bannerUrl.trim(),
+        bannerUrl: (formData.posterUrl || formData.bannerUrl).trim(),
+        posterUrl: (formData.posterUrl || formData.bannerUrl).trim(),
+        posterPublicId: formData.posterPublicId || undefined,
+        logoUrl: formData.logoUrl.trim() || undefined,
+        logoPublicId: formData.logoPublicId || undefined,
+        gallery: formData.gallery || [],
         maxCapacity: formData.maxCapacity ? Number(formData.maxCapacity) : undefined,
         tags: formData.tags
           .split(',')
@@ -251,14 +262,48 @@ export const CreateEventPage = () => {
               />
             </div>
 
-            <div className="sm:col-span-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <ImageUpload
                 label="Event Poster / Cover Image (Optional)"
-                value={formData.bannerUrl}
-                onChange={(url) => setFormData((prev) => ({ ...prev, bannerUrl: url }))}
+                value={formData.posterUrl || formData.bannerUrl}
+                publicId={formData.posterPublicId}
+                uploadContext={{ clubId: formData.clubId || undefined }}
+                onChange={(url, publicId) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    bannerUrl: url,
+                    posterUrl: url,
+                    posterPublicId: publicId || ''
+                  }))
+                }
                 type="poster"
                 maxSizeMB={5}
-                helperText="Leave blank to use default category campus banner. Images are stored securely on Cloudinary CDN."
+                helperText="Recommended portrait or landscape event poster (Max 5 MB)."
+              />
+
+              <ImageUpload
+                label="Event Logo / Emblem (Optional)"
+                value={formData.logoUrl}
+                publicId={formData.logoPublicId}
+                uploadContext={{ clubId: formData.clubId || undefined }}
+                onChange={(url, publicId) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    logoUrl: url,
+                    logoPublicId: publicId || ''
+                  }))
+                }
+                type="event-logo"
+                maxSizeMB={2}
+                helperText="Square logo or crest for event branding (Max 2 MB)."
+              />
+            </div>
+
+            <div>
+              <GalleryUpload
+                value={formData.gallery}
+                uploadContext={{ clubId: formData.clubId || undefined }}
+                onChange={(nextGallery) => setFormData((prev) => ({ ...prev, gallery: nextGallery }))}
               />
             </div>
           </div>
@@ -356,24 +401,22 @@ export const CreateEventPage = () => {
           <div className="space-y-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Faculty Coordinator Name *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Faculty Coordinator Name (Optional)</label>
                 <input
                   type="text"
                   name="facultyCoordinatorName"
-                  required
                   value={formData.facultyCoordinatorName}
                   onChange={handleChange}
-                  placeholder="e.g. Dr. Arun Sharma"
+                  placeholder="Enter faculty coordinator name"
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Faculty Contact Phone *</label>
+                <label className="block text-slate-700 font-semibold mb-1">Faculty Contact Phone (Optional)</label>
                 <input
                   type="tel"
                   name="facultyCoordinatorPhone"
-                  required
                   value={formData.facultyCoordinatorPhone}
                   onChange={handleChange}
                   placeholder="10-digit contact number"

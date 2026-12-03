@@ -14,7 +14,7 @@ const clubMembershipSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['CLUB_HEAD', 'ORGANIZER', 'VOLUNTEER'],
+      enum: ['CLUB_HEAD', 'ORGANIZER', 'TEMP_ORGANIZER', 'VOLUNTEER'],
       default: 'ORGANIZER'
     },
     designation: {
@@ -22,6 +22,16 @@ const clubMembershipSchema = new mongoose.Schema(
       trim: true,
       default: 'Core Member'
     },
+    permissions: {
+      type: [String],
+      default: undefined
+    },
+    assignedEvents: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Event'
+      }
+    ],
     status: {
       type: String,
       enum: ['ACTIVE', 'INACTIVE'],
@@ -33,6 +43,13 @@ const clubMembershipSchema = new mongoose.Schema(
     },
     expiresAt: {
       type: Date
+    },
+    revokedAt: {
+      type: Date
+    },
+    revokedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
     }
   },
   {

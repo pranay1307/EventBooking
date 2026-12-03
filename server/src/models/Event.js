@@ -24,7 +24,7 @@ const eventSchema = new mongoose.Schema(
     category: {
       type: String,
       required: [true, 'Category is required'],
-      enum: EVENT_CATEGORIES
+      trim: true
     },
     organizerRef: {
       type: mongoose.Schema.Types.ObjectId,
@@ -115,17 +115,31 @@ const eventSchema = new mongoose.Schema(
         publicId: { type: String }
       }
     ],
+    teamAssignments: [
+      {
+        userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        role: { type: String, enum: ['TEMP_ORGANIZER', 'VOLUNTEER'], required: true },
+        permissions: { type: [String], default: undefined },
+        designation: { type: String, trim: true, default: '' },
+        expiresAt: { type: Date },
+        assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        status: { type: String, enum: ['ACTIVE', 'REVOKED'], default: 'ACTIVE' },
+        assignedAt: { type: Date, default: Date.now }
+      }
+    ],
     eligibility: {
       type: String,
       default: 'Open to all students'
     },
     facultyCoordinatorName: {
       type: String,
-      required: true
+      trim: true,
+      default: ''
     },
     facultyCoordinatorPhone: {
       type: String,
-      required: true
+      trim: true,
+      default: ''
     }
   },
   {

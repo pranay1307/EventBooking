@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Lock, Mail, AlertCircle, ArrowRight, Eye, EyeOff } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext.jsx';
+import { useAuth, isPathAuthorizedForUser, getPreferredDashboardForUser } from '../../context/AuthContext.jsx';
 
 export const LoginPage = () => {
   const [email, setEmail] = useState('');
@@ -26,17 +26,17 @@ export const LoginPage = () => {
 
     try {
       const res = await login(email.trim().toLowerCase(), password);
-      const userRole = res?.data?.user?.role;
+      const loggedInUser = res?.data?.user;
       const fromPath = location.state?.from?.pathname;
 
-      if (fromPath) {
+      if (
+        fromPath &&
+        !['/login', '/register', '/forgot-password', '/reset-password'].includes(fromPath) &&
+        isPathAuthorizedForUser(loggedInUser, fromPath)
+      ) {
         navigate(fromPath, { replace: true });
-      } else if (userRole === 'Admin') {
-        navigate('/admin/dashboard', { replace: true });
-      } else if (userRole === 'Organizer' || userRole === 'ClubHead') {
-        navigate('/organizer/dashboard', { replace: true });
       } else {
-        navigate('/student/dashboard', { replace: true });
+        navigate(getPreferredDashboardForUser(loggedInUser), { replace: true });
       }
     } catch (err) {
       const resData = err.response?.data;

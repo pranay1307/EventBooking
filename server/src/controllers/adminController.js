@@ -5,7 +5,10 @@ import { User } from '../models/User.js';
 import { Registration } from '../models/Registration.js';
 import { ApprovalLog } from '../models/ApprovalLog.js';
 import { Notification } from '../models/Notification.js';
+import { AuditLog, recordAuditLog } from '../models/AuditLog.js';
+import { EmailDeliveryLog } from '../models/EmailDeliveryLog.js';
 import { EVENT_STATUS, ROLES } from '../config/constants.js';
+import { escapeRegex } from '../utils/regex.js';
 import { AppError } from '../utils/appError.js';
 import { catchAsync } from '../utils/catchAsync.js';
 import { revokeAllUserSessions } from '../services/authService.js';
@@ -212,11 +215,12 @@ export const getUsers = catchAsync(async (req, res) => {
   if (department && department !== 'ALL') {
     query.department = department;
   }
-  if (search) {
+  if (search && String(search).trim()) {
+    const safeSearch = escapeRegex(String(search).trim().slice(0, 100));
     query.$or = [
-      { fullName: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
-      { universityRollNo: { $regex: search, $options: 'i' } }
+      { fullName: { $regex: safeSearch, $options: 'i' } },
+      { email: { $regex: safeSearch, $options: 'i' } },
+      { universityRollNo: { $regex: safeSearch, $options: 'i' } }
     ];
   }
 
@@ -284,7 +288,68 @@ export const updateUserRole = catchAsync(async (req, res, next) => {
 });
 
 /**
- * Suspend or reactivate user accounts with session revocation
+ * Tracked email dispatch with bounded retry and persistent delivery log (GC-017)
+ */
+const dispatchTrackedAccountEmail = async ({ emailType, targetUser, sendFn }) => {
+  const dedupeBucket = Math.floor(Date.now() / 5000);
+  const dedupeKey = `${emailType}:${targetUser._id}:${dedupeBucket}`;
+
+  let logDoc;
+  try {
+    logDoc = await EmailDeliveryLog.create({
+      recipientEmail: targetUser.email,
+      recipientUserId: targetUser._id,
+      emailType,
+      dedupeKey,
+      status: 'PENDING',
+      attempts: 0
+    });
+  } catch (err) {
+    // Duplicate within 5-second dedupe window -> skip duplicate dispatch
+    if (err.code === 11000) {
+      return { status: 'SKIPPED_DUPLICATE' };
+    }
+    logDoc = null;
+  }
+
+  const maxAttempts = 2;
+  let lastErrMsg = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const result = await sendFn();
+      if (logDoc) {
+        logDoc.status = 'SENT';
+        logDoc.attempts = attempt;
+        logDoc.lastAttemptAt = new Date();
+        logDoc.deliveredAt = new Date();
+        logDoc.messageId = result?.messageId || undefined;
+        await logDoc.save();
+      }
+      return { status: 'SENT', attempts: attempt };
+    } catch (err) {
+      lastErrMsg = err?.message || 'Email delivery failed';
+      if (logDoc) {
+        logDoc.attempts = attempt;
+        logDoc.lastAttemptAt = new Date();
+        logDoc.errorMessage = lastErrMsg;
+        if (attempt === maxAttempts) {
+          logDoc.status = 'FAILED';
+        }
+        await logDoc.save();
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+    }
+  }
+
+  return { status: 'FAILED', error: lastErrMsg };
+};
+
+/**
+ * Suspend or reactivate user accounts with atomic last-admin protection, session revocation,
+ * audit logging, and tracked email delivery (GC-017, EN-F012)
  */
 export const toggleUserStatus = catchAsync(async (req, res, next) => {
   const { id } = req.params;
@@ -294,68 +359,99 @@ export const toggleUserStatus = catchAsync(async (req, res, next) => {
     return next(new AppError('isActive boolean status is required.', 400));
   }
 
-  // Mandatory reason when suspending
   if (!isActive && (!reason || !String(reason).trim())) {
     return next(new AppError('A reason must be provided when suspending a user account.', 400));
   }
 
-  const targetUser = await User.findById(id);
-  if (!targetUser) {
-    return next(new AppError('User not found.', 404));
+  const session = await mongoose.startSession();
+  let targetUser;
+  let wasSuspended = false;
+
+  try {
+    await session.withTransaction(async () => {
+      targetUser = await User.findById(id).session(session);
+      if (!targetUser) {
+        throw new AppError('User not found.', 404);
+      }
+
+      if (targetUser.role === ROLES.ADMIN && !isActive) {
+        const otherActiveAdmins = await User.countDocuments({
+          role: ROLES.ADMIN,
+          isActive: true,
+          _id: { $ne: targetUser._id }
+        }).session(session);
+        if (otherActiveAdmins < 1) {
+          throw new AppError('Cannot suspend the last active administrator account.', 400);
+        }
+      }
+
+      wasSuspended = !targetUser.isActive;
+      targetUser.isActive = isActive;
+
+      if (!isActive) {
+        targetUser.suspensionReason = String(reason).trim();
+        targetUser.suspendedAt = new Date();
+        targetUser.reactivatedAt = null;
+      } else {
+        targetUser.reactivatedAt = new Date();
+        targetUser.suspensionReason = null;
+        targetUser.suspendedAt = null;
+      }
+
+      await targetUser.save({ session, validateModifiedOnly: true });
+    });
+  } finally {
+    await session.endSession();
   }
 
-  // Prevent suspending an Admin if they are the last active admin
-  if (targetUser.role === ROLES.ADMIN && !isActive) {
-    const activeAdminsCount = await User.countDocuments({ role: ROLES.ADMIN, isActive: true });
-    if (activeAdminsCount <= 1) {
-      return next(new AppError('Cannot suspend the last active administrator account.', 400));
-    }
-  }
+  let emailDelivery = { status: 'NOT_APPLICABLE' };
 
-  const wasSuspended = !targetUser.isActive;
-
-  targetUser.isActive = isActive;
   if (!isActive) {
-    targetUser.suspensionReason = String(reason).trim();
-    targetUser.suspendedAt = new Date();
-    targetUser.reactivatedAt = null;
-  } else {
-    targetUser.reactivatedAt = new Date();
-    targetUser.suspensionReason = null;
-    targetUser.suspendedAt = null;
-  }
-  await targetUser.save();
-
-  if (!isActive) {
-    // Revoke all active sessions immediately
     await revokeAllUserSessions(targetUser._id);
+    await recordAuditLog({
+      actorId: req.user._id,
+      targetUserId: targetUser._id,
+      category: 'ACCOUNT',
+      action: 'ACCOUNT_SUSPENDED',
+      scope: 'CAMPUS',
+      metadata: { reason: String(reason).trim(), email: targetUser.email }
+    });
 
-    // Send suspension notification email
-    try {
-      const campusConfig = await getOrCreateCampusConfig();
-      await sendAccountSuspensionEmail({
-        email: targetUser.email,
-        fullName: targetUser.fullName,
-        reason: String(reason).trim(),
-        campusName: campusConfig.campusName,
-        supportEmail: campusConfig.contactInfo?.supportEmail
-      });
-    } catch (emailErr) {
-      console.error('[AdminController] Suspension email failed (non-fatal):', emailErr.message);
-    }
+    const campusConfig = await getOrCreateCampusConfig();
+    emailDelivery = await dispatchTrackedAccountEmail({
+      emailType: 'ACCOUNT_SUSPENDED',
+      targetUser,
+      sendFn: () =>
+        sendAccountSuspensionEmail({
+          email: targetUser.email,
+          fullName: targetUser.fullName,
+          reason: String(reason).trim(),
+          campusName: campusConfig.campusName,
+          supportEmail: campusConfig.contactInfo?.supportEmail
+        })
+    });
   } else if (wasSuspended) {
-    // Was suspended; now reactivated — send reactivation email
-    try {
-      const campusConfig = await getOrCreateCampusConfig();
-      await sendAccountReactivationEmail({
-        email: targetUser.email,
-        fullName: targetUser.fullName,
-        campusName: campusConfig.campusName,
-        supportEmail: campusConfig.contactInfo?.supportEmail
-      });
-    } catch (emailErr) {
-      console.error('[AdminController] Reactivation email failed (non-fatal):', emailErr.message);
-    }
+    await recordAuditLog({
+      actorId: req.user._id,
+      targetUserId: targetUser._id,
+      category: 'ACCOUNT',
+      action: 'ACCOUNT_REACTIVATED',
+      scope: 'CAMPUS',
+      metadata: { email: targetUser.email }
+    });
+
+    const campusConfig = await getOrCreateCampusConfig();
+    emailDelivery = await dispatchTrackedAccountEmail({
+      emailType: 'ACCOUNT_REACTIVATED',
+      targetUser,
+      sendFn: () =>
+        sendAccountReactivationEmail({
+          email: targetUser.email,
+          fullName: targetUser.fullName,
+          campusName: campusConfig.campusName,
+          supportEmail: campusConfig.contactInfo?.supportEmail
+        })
+    });
   }
 
   res.status(200).json({
@@ -364,31 +460,44 @@ export const toggleUserStatus = catchAsync(async (req, res, next) => {
     data: {
       userId: targetUser._id,
       isActive: targetUser.isActive,
-      suspensionReason: targetUser.suspensionReason || undefined
+      suspensionReason: targetUser.suspensionReason || undefined,
+      emailDeliveryStatus: emailDelivery.status
     }
   });
 });
 
 /**
- * Institutional Analytics KPIs
+ * Institutional Analytics KPIs (GC-015, EN-009)
  */
 export const getAnalyticsOverview = catchAsync(async (req, res) => {
+  const now = new Date();
   const [
     totalUsers,
     totalEvents,
     activeEvents,
+    completedEventsList,
     pendingProposals,
-    totalRegistrations,
+    eligibleRegistrations,
+    totalCancelled,
     totalAttended,
+    uniqueRegisteredStudents,
     categoryDistribution,
     departmentTurnout
   ] = await Promise.all([
     User.countDocuments({ role: ROLES.STUDENT }),
     Event.countDocuments(),
     Event.countDocuments({ status: { $in: [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING] } }),
+    Event.find({
+      $or: [
+        { status: EVENT_STATUS.COMPLETED },
+        { status: { $in: [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING] }, endDate: { $lte: now } }
+      ]
+    }).select('_id'),
     Event.countDocuments({ status: EVENT_STATUS.PENDING_APPROVAL }),
-    Registration.countDocuments(),
+    Registration.countDocuments({ status: { $in: ['REGISTERED', 'ATTENDED'] } }),
+    Registration.countDocuments({ status: 'CANCELLED' }),
     Registration.countDocuments({ status: 'ATTENDED' }),
+    Registration.distinct('studentId', { status: { $in: ['REGISTERED', 'ATTENDED'] } }),
     Event.aggregate([
       { $group: { _id: '$category', count: { $sum: 1 } } },
       { $project: { category: '$_id', count: 1, _id: 0 } },
@@ -416,20 +525,43 @@ export const getAnalyticsOverview = catchAsync(async (req, res) => {
     ])
   ]);
 
-  const averageAttendanceRate = totalRegistrations > 0
-    ? Number(((totalAttended / totalRegistrations) * 100).toFixed(1))
-    : 0;
+  const completedEventIds = completedEventsList.map((e) => e._id);
+  let completedEligible = 0;
+  let completedAttended = 0;
+  if (completedEventIds.length > 0) {
+    [completedEligible, completedAttended] = await Promise.all([
+      Registration.countDocuments({
+        eventId: { $in: completedEventIds },
+        status: { $in: ['REGISTERED', 'ATTENDED'] }
+      }),
+      Registration.countDocuments({
+        eventId: { $in: completedEventIds },
+        status: 'ATTENDED'
+      })
+    ]);
+  }
+
+  const completedAttendanceRate =
+    completedEligible > 0 ? Number(((completedAttended / completedEligible) * 100).toFixed(1)) : 0;
+  const averageAttendanceRate =
+    eligibleRegistrations > 0 ? Number(((totalAttended / eligibleRegistrations) * 100).toFixed(1)) : 0;
 
   res.status(200).json({
     success: true,
     data: {
       totalUsers,
+      uniqueParticipants: uniqueRegisteredStudents.length,
       totalEvents,
       activeEvents,
+      completedEvents: completedEventIds.length,
       pendingProposals,
-      totalRegistrations,
+      totalRegistrations: eligibleRegistrations,
+      eligibleRegistrations,
+      totalCancelled,
       totalAttended,
-      averageAttendanceRate,
+      averageAttendanceRate: completedEventIds.length > 0 ? completedAttendanceRate : averageAttendanceRate,
+      overallCheckInProgress: averageAttendanceRate,
+      completedAttendanceRate,
       categoryDistribution,
       departmentTurnout
     }
@@ -437,28 +569,46 @@ export const getAnalyticsOverview = catchAsync(async (req, res) => {
 });
 
 /**
- * Audit Logs
+ * Audit Logs (Proposal Approvals + Team/Invitation/Account/Config Audit History + Email Delivery Logs)
  */
 export const getAuditLogs = catchAsync(async (req, res) => {
-  const { page = 1, limit = 20 } = req.query;
+  const { page = 1, limit = 20, category } = req.query;
 
-  const pageNum = Math.max(1, parseInt(page, 10));
-  const limitNum = Math.max(1, Math.min(50, parseInt(limit, 10)));
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.max(1, Math.min(50, parseInt(limit, 10) || 20));
   const skip = (pageNum - 1) * limitNum;
 
-  const [logs, total] = await Promise.all([
+  const auditQuery = {};
+  if (category && category !== 'ALL') {
+    auditQuery.category = category;
+  }
+
+  const [logs, total, teamAuditLogs, emailDeliveryLogs] = await Promise.all([
     ApprovalLog.find()
       .populate('eventId', 'title category status')
       .populate('adminId', 'fullName email')
       .sort({ reviewedAt: -1 })
       .skip(skip)
       .limit(limitNum),
-    ApprovalLog.countDocuments()
+    ApprovalLog.countDocuments(),
+    AuditLog.find(auditQuery)
+      .populate('actorId', 'fullName email role')
+      .populate('targetUserId', 'fullName email')
+      .populate('targetClubId', 'name organizationType')
+      .populate('targetEventId', 'title')
+      .sort({ createdAt: -1 })
+      .limit(50),
+    EmailDeliveryLog.find()
+      .populate('recipientUserId', 'fullName email')
+      .sort({ createdAt: -1 })
+      .limit(30)
   ]);
 
   res.status(200).json({
     success: true,
     data: logs,
+    teamAuditLogs,
+    emailDeliveryLogs,
     pagination: {
       currentPage: pageNum,
       totalPages: Math.ceil(total / limitNum) || 1,

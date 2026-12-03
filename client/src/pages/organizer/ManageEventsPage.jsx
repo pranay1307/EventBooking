@@ -15,11 +15,14 @@ export const ManageEventsPage = () => {
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [announcementData, setAnnouncementData] = useState({ title: '', message: '' });
+  const [announcementHistory, setAnnouncementHistory] = useState([]);
+  const [loadingAnnouncements, setLoadingAnnouncements] = useState(false);
   const [feedbackBanner, setFeedbackBanner] = useState('');
 
-  // Analytics modal
+  // Analytics & Feedback modal
   const [analyticsModalOpen, setAnalyticsModalOpen] = useState(false);
   const [analyticsData, setAnalyticsData] = useState(null);
+  const [eventReviews, setEventReviews] = useState(null);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
 
   const fetchEvents = async () => {
@@ -66,6 +69,20 @@ export const ManageEventsPage = () => {
     }
   };
 
+  const handleOpenAnnouncements = async (evt) => {
+    setSelectedEvent(evt);
+    setAnnouncementModalOpen(true);
+    setLoadingAnnouncements(true);
+    try {
+      const { data } = await api.get(`/events/${evt._id}/announcements`);
+      setAnnouncementHistory(data.data?.announcements || []);
+    } catch {
+      setAnnouncementHistory([]);
+    } finally {
+      setLoadingAnnouncements(false);
+    }
+  };
+
   const handleSendAnnouncement = async (e) => {
     e.preventDefault();
     if (!selectedEvent) return;
@@ -73,10 +90,11 @@ export const ManageEventsPage = () => {
     try {
       const { data } = await api.post(`/events/${selectedEvent._id}/announcements`, announcementData);
       setFeedbackBanner(data.message || 'Announcement dispatched.');
-      setAnnouncementModalOpen(false);
       setAnnouncementData({ title: '', message: '' });
+      const histRes = await api.get(`/events/${selectedEvent._id}/announcements`);
+      setAnnouncementHistory(histRes.data?.data?.announcements || []);
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to broadcast announcement.');
+      setFeedbackBanner(err.response?.data?.message || 'Failed to broadcast announcement.');
     } finally {
       setActionLoading(false);
     }
@@ -87,9 +105,14 @@ export const ManageEventsPage = () => {
     setAnalyticsModalOpen(true);
     setLoadingAnalytics(true);
     setAnalyticsData(null);
+    setEventReviews(null);
     try {
-      const { data } = await api.get(`/events/${evt._id}/analytics`);
-      setAnalyticsData(data.data);
+      const [analyticsRes, fbRes] = await Promise.all([
+        api.get(`/events/${evt._id}/analytics`),
+        api.get(`/feedback/events/${evt._id}`)
+      ]);
+      setAnalyticsData(analyticsRes.data.data);
+      setEventReviews(fbRes.data.data);
     } catch {
       setAnalyticsData(null);
     } finally {
@@ -213,22 +236,27 @@ export const ManageEventsPage = () => {
                         </Link>
 
                         <button
-                          onClick={() => {
-                            setSelectedEvent(evt);
-                            setAnnouncementModalOpen(true);
-                          }}
+                          onClick={() => handleOpenAnnouncements(evt)}
                           className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 inline-flex items-center space-x-1"
                         >
                           <Send className="w-3.5 h-3.5" />
                           <span>Announce</span>
                         </button>
 
+                        <Link
+                          to={`/organizer/events/${evt._id}/edit`}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 inline-flex items-center space-x-1"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          <span>Media</span>
+                        </Link>
+
                         <button
                           onClick={() => handleViewAnalytics(evt)}
                           className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 inline-flex items-center space-x-1"
                         >
                           <BarChart2 className="w-3.5 h-3.5" />
-                          <span>Turnout</span>
+                          <span>Analytics</span>
                         </button>
                       </>
                     )}
@@ -342,33 +370,89 @@ export const ManageEventsPage = () => {
               {actionLoading ? 'Dispatching...' : 'Send Announcement'}
             </button>
           </div>
+
+          {/* Announcement History (GC-013) */}
+          <div className="pt-4 border-t border-slate-200 space-y-2">
+            <h4 className="font-bold text-slate-800 text-xs">Previous Announcements ({announcementHistory.length})</h4>
+            {loadingAnnouncements ? (
+              <p className="text-slate-400">Loading history...</p>
+            ) : announcementHistory.length === 0 ? (
+              <p className="text-slate-400 italic">No announcements sent for this event yet.</p>
+            ) : (
+              <div className="max-h-40 overflow-y-auto space-y-2">
+                {announcementHistory.map((ann, idx) => (
+                  <div key={ann._id || idx} className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900">{ann.title}</span>
+                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                        {ann.recipientCount} delivered
+                      </span>
+                    </div>
+                    <p className="text-slate-600 mt-1">{ann.message}</p>
+                    <p className="text-[10px] text-slate-400 mt-1">
+                      {new Date(ann.sentAt).toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </form>
       </Modal>
 
-      {/* Turnout Analytics Modal */}
+      {/* Turnout Analytics & Feedback Modal */}
       <Modal
         isOpen={analyticsModalOpen}
         onClose={() => setAnalyticsModalOpen(false)}
-        title={`Turnout Analytics: ${selectedEvent?.title}`}
+        title={`Event Analytics & Feedback: ${selectedEvent?.title}`}
       >
         {loadingAnalytics ? (
-          <div className="py-8 text-center text-xs text-slate-500">Calculating turnout metrics...</div>
+          <div className="py-8 text-center text-xs text-slate-500">Calculating event metrics...</div>
         ) : analyticsData ? (
           <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-center">
-                <span className="text-slate-500 block">Registered</span>
-                <strong className="text-lg text-academic-navy">{analyticsData.registeredCount}</strong>
+                <span className="text-slate-500 block">Eligible</span>
+                <strong className="text-lg text-academic-navy">{analyticsData.eligibleRegistrations ?? analyticsData.registeredCount}</strong>
               </div>
               <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-center">
                 <span className="text-emerald-700 block">Attended</span>
                 <strong className="text-lg text-emerald-800">{analyticsData.attendedCount}</strong>
               </div>
               <div className="p-3 bg-blue-50 rounded-lg border border-blue-200 text-center">
-                <span className="text-academic-blue block">Turnout Rate</span>
-                <strong className="text-lg text-academic-navy">{analyticsData.turnoutPercentage}%</strong>
+                <span className="text-academic-blue block">Attendance Rate</span>
+                <strong className="text-lg text-academic-navy">{analyticsData.attendanceRate ?? analyticsData.turnoutPercentage}%</strong>
+              </div>
+              <div className="p-3 bg-amber-50 rounded-lg border border-amber-200 text-center">
+                <span className="text-amber-800 block">Avg Rating</span>
+                <strong className="text-lg text-amber-900">
+                  {analyticsData.averageRating || 0} ({analyticsData.totalFeedback || 0})
+                </strong>
               </div>
             </div>
+
+            <div className="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 p-3 rounded-lg border border-slate-200">
+              <div><span className="text-slate-500">Capacity:</span> <strong>{analyticsData.maxCapacity}</strong></div>
+              <div><span className="text-slate-500">Available:</span> <strong>{analyticsData.remainingSeats}</strong></div>
+              <div><span className="text-slate-500">Cancelled:</span> <strong>{analyticsData.cancelledCount || 0}</strong></div>
+            </div>
+
+            {eventReviews?.reviews?.length > 0 && (
+              <div className="pt-2 border-t border-slate-200 space-y-2">
+                <h4 className="font-bold text-slate-800">Attendee Feedback ({eventReviews.totalReviews})</h4>
+                <div className="max-h-40 overflow-y-auto space-y-2">
+                  {eventReviews.reviews.map((rev) => (
+                    <div key={rev.id} className="p-2.5 bg-slate-50 rounded-lg border border-slate-200">
+                      <div className="flex justify-between font-semibold text-slate-800">
+                        <span>{rev.author} ({rev.department})</span>
+                        <span className="text-amber-600">{rev.rating} / 5</span>
+                      </div>
+                      {rev.comment && <p className="text-slate-600 mt-1">{rev.comment}</p>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div>
               <h4 className="font-bold text-slate-800 mb-2">Department Participation Breakdown</h4>

@@ -7,6 +7,7 @@ import { Footer } from './components/layout/Footer.jsx';
 import { DashboardLayout } from './components/layout/DashboardLayout.jsx';
 import { ProtectedRoute } from './components/common/ProtectedRoute.jsx';
 import { GuestRoute } from './components/common/GuestRoute.jsx';
+import { ErrorBoundary } from './components/common/ErrorBoundary.jsx';
 
 // Public Pages
 import { HomePage } from './pages/public/HomePage.jsx';
@@ -36,6 +37,7 @@ import { ManageEventsPage } from './pages/organizer/ManageEventsPage.jsx';
 import { ClubHeadDashboard } from './pages/organizer/ClubHeadDashboard.jsx';
 import { EventRosterPage } from './pages/organizer/EventRosterPage.jsx';
 import { GateScannerPage } from './pages/organizer/GateScannerPage.jsx';
+import { ScannerHubPage } from './pages/organizer/ScannerHubPage.jsx';
 
 // Admin Pages
 import { AdminDashboard } from './pages/admin/AdminDashboard.jsx';
@@ -58,7 +60,8 @@ function PublicLayout({ children }) {
 
 function App() {
   return (
-    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <ErrorBoundary>
+      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <ConfigProvider>
         <AuthProvider>
           <Routes>
@@ -84,11 +87,11 @@ function App() {
               }
             />
 
-            {/* Student Dashboard Routes */}
+            {/* Student Dashboard Routes (All roles retain Student portal capability) */}
             <Route
               path="/student"
               element={
-                <ProtectedRoute allowedRoles={['Student', 'Organizer', 'Admin']}>
+                <ProtectedRoute requiredCapability="student">
                   <DashboardLayout />
                 </ProtectedRoute>
               }
@@ -100,22 +103,78 @@ function App() {
               <Route path="profile" element={<StudentProfilePage />} />
             </Route>
 
-            {/* Organizer Dashboard Routes */}
+            {/* Canonical Club Head Dashboard Route (EN-F005, GC-006) */}
+            <Route
+              path="/club-head"
+              element={
+                <ProtectedRoute requiredCapability="clubHead">
+                  <DashboardLayout />
+                </ProtectedRoute>
+              }
+            >
+              <Route index element={<Navigate to="/club-head/dashboard" replace />} />
+              <Route path="dashboard" element={<ClubHeadDashboard />} />
+            </Route>
+
+            {/* Organizer & Attendance Scanner Routes */}
             <Route
               path="/organizer"
               element={
-                <ProtectedRoute allowedRoles={['Organizer', 'Admin']}>
+                <ProtectedRoute requiredCapability="scanner">
                   <DashboardLayout />
                 </ProtectedRoute>
               }
             >
               <Route index element={<Navigate to="/organizer/dashboard" replace />} />
-              <Route path="dashboard" element={<OrganizerDashboard />} />
-              <Route path="clubs" element={<ClubHeadDashboard />} />
-              <Route path="events" element={<ManageEventsPage />} />
-              <Route path="events/new" element={<CreateEventPage />} />
-              <Route path="events/:id/edit" element={<EditEventPage />} />
-              <Route path="events/:id/roster" element={<EventRosterPage />} />
+              <Route
+                path="dashboard"
+                element={
+                  <ProtectedRoute requiredCapability="organizer">
+                    <OrganizerDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="clubs"
+                element={
+                  <ProtectedRoute requiredCapability="clubHead">
+                    <ClubHeadDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="events"
+                element={
+                  <ProtectedRoute requiredCapability="organizer">
+                    <ManageEventsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="events/new"
+                element={
+                  <ProtectedRoute requiredCapability="organizer">
+                    <CreateEventPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="events/:id/edit"
+                element={
+                  <ProtectedRoute requiredCapability="organizer">
+                    <EditEventPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="events/:id/roster"
+                element={
+                  <ProtectedRoute requiredCapability="organizer">
+                    <EventRosterPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="scanner" element={<ScannerHubPage />} />
               <Route path="events/:id/scanner" element={<GateScannerPage />} />
             </Route>
 
@@ -123,7 +182,7 @@ function App() {
             <Route
               path="/admin"
               element={
-                <ProtectedRoute allowedRoles={['Admin']}>
+                <ProtectedRoute requiredCapability="admin">
                   <DashboardLayout />
                 </ProtectedRoute>
               }
@@ -144,6 +203,7 @@ function App() {
         </AuthProvider>
       </ConfigProvider>
     </BrowserRouter>
+    </ErrorBoundary>
   );
 }
 

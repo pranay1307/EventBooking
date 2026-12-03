@@ -5,7 +5,7 @@ import {
   cleanTestDatabase,
   stopTestServerAndDb,
   TestApiClient,
-  extractResetTokenForEmail
+  extractPasswordResetOtpForEmail
 } from './testHarness.js';
 import { User } from '../../src/models/User.js';
 import { Session } from '../../src/models/Session.js';
@@ -154,8 +154,14 @@ describe('API Integration: Sessions, Token Rotation, Password Recovery & Profile
     assert.equal(updateRes.data.data.role, 'Student');
     assert.equal(updateRes.data.data.isEmailVerified, true);
 
-    // 2. Account suspension immediately revokes sessions & rejects access token
-    const suspRes = await adminClient.patch(`/admin/users/${student._id}/status`, { isActive: false });
+    // 2. Account suspension requires reason, immediately revokes sessions & rejects access token
+    const missingReasonSusp = await adminClient.patch(`/admin/users/${student._id}/status`, { isActive: false });
+    assert.equal(missingReasonSusp.status, 400);
+
+    const suspRes = await adminClient.patch(`/admin/users/${student._id}/status`, {
+      isActive: false,
+      reason: 'Violation of campus conduct policy'
+    });
     assert.equal(suspRes.status, 200);
 
     const afterSuspend = await studentClient.get('/users/profile');
@@ -164,14 +170,22 @@ describe('API Integration: Sessions, Token Rotation, Password Recovery & Profile
     // Reactivate student
     await adminClient.patch(`/admin/users/${student._id}/status`, { isActive: true });
 
-    // 3. Forgot Password & Reset Password
+    // 3. Forgot Password & Reset Password via 6-Digit OTP + Single-Use Reset Auth Token (EN-010, GC-008)
     const forgotRes = await studentClient.post('/auth/forgot-password', { email: student.email });
     assert.equal(forgotRes.status, 200);
-    const resetToken = extractResetTokenForEmail(student.email);
-    assert.ok(resetToken);
+    const resetOtp = extractPasswordResetOtpForEmail(student.email);
+    assert.ok(resetOtp && /^\d{6}$/.test(resetOtp));
+
+    const verifyOtpRes = await studentClient.post('/auth/verify-reset-otp', {
+      email: student.email,
+      otp: resetOtp
+    });
+    assert.equal(verifyOtpRes.status, 200);
+    assert.ok(verifyOtpRes.data.resetAuthToken);
 
     const resetRes = await studentClient.post('/auth/reset-password', {
-      token: resetToken,
+      email: student.email,
+      resetAuthToken: verifyOtpRes.data.resetAuthToken,
       newPassword: 'BrandNewPassword@456'
     });
     assert.equal(resetRes.status, 200);

@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Calendar, User, LogOut, Shield, PlusCircle, Ticket, Menu, X, Bell } from 'lucide-react';
+import { Calendar, LogOut, Shield, PlusCircle, Ticket, Menu, X, Bell, QrCode } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useCampusConfig } from '../../context/ConfigContext.jsx';
 
 export const Navbar = () => {
-  const { user, isAuthenticated, isOrganizer, isAdmin, logout } = useAuth();
+  const { user, isAuthenticated, isOrganizer, isClubHead, isScannerAuthorized, isAdmin, logout } = useAuth();
   const { campusConfig } = useCampusConfig();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const navigate = useNavigate();
@@ -32,12 +32,20 @@ export const Navbar = () => {
       {/* Main Navbar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
         <Link to="/" className="flex items-center space-x-2.5">
-          <div className="w-9 h-9 rounded-lg bg-academic-navy flex items-center justify-center text-white shadow-sm">
-            <Calendar className="w-5 h-5 text-white" />
-          </div>
+          {campusConfig.branding?.collegeLogoUrl ? (
+            <img
+              src={campusConfig.branding.collegeLogoUrl}
+              alt={campusConfig.campusName}
+              className="w-9 h-9 rounded-lg object-contain border border-slate-200 bg-white p-0.5"
+            />
+          ) : (
+            <div className="w-9 h-9 rounded-lg bg-academic-navy flex items-center justify-center text-white shadow-sm">
+              <Calendar className="w-5 h-5 text-white" />
+            </div>
+          )}
           <div>
             <span className="text-xl font-bold tracking-tight text-academic-navy">
-              Event<span className="text-academic-blue">Nest</span>
+              Event<span className="text-academic-indigo">Nest</span>
             </span>
           </div>
         </Link>
@@ -100,6 +108,28 @@ export const Navbar = () => {
                 >
                   <PlusCircle className="w-3.5 h-3.5" />
                   <span>Organizer</span>
+                </Link>
+              )}
+
+              {/* Club Head Hub */}
+              {isClubHead && !isAdmin && (
+                <Link
+                  to="/club-head/dashboard"
+                  className="inline-flex items-center space-x-1 text-xs font-semibold px-2.5 py-1.5 rounded-md bg-indigo-50 text-academic-indigo hover:bg-indigo-100 border border-indigo-200 transition-colors"
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>Club Head</span>
+                </Link>
+              )}
+
+              {/* Volunteer Scanner */}
+              {isScannerAuthorized && !isOrganizer && (
+                <Link
+                  to="/organizer/scanner"
+                  className="inline-flex items-center space-x-1 text-xs font-semibold px-2.5 py-1.5 rounded-md bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 transition-colors"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>Scanner</span>
                 </Link>
               )}
 
@@ -205,6 +235,24 @@ export const Navbar = () => {
                   className="block px-3 py-2 text-sm font-medium text-academic-blue hover:bg-blue-50 rounded-md"
                 >
                   Organizer Hub
+                </Link>
+              )}
+              {isClubHead && !isAdmin && (
+                <Link
+                  to="/club-head/dashboard"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="block px-3 py-2 text-sm font-medium text-academic-indigo hover:bg-indigo-50 rounded-md"
+                >
+                  Club Head Hub
+                </Link>
+              )}
+              {isScannerAuthorized && !isOrganizer && (
+                <Link
+                  to="/organizer/scanner"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="block px-3 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-50 rounded-md"
+                >
+                  Gate Scanner
                 </Link>
               )}
               {isAdmin && (
