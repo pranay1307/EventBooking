@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { ConfigProvider } from './context/ConfigContext.jsx';
@@ -9,44 +9,60 @@ import { ProtectedRoute } from './components/common/ProtectedRoute.jsx';
 import { GuestRoute } from './components/common/GuestRoute.jsx';
 import { ErrorBoundary } from './components/common/ErrorBoundary.jsx';
 
-// Public Pages
+// Core Public Pages (eagerly loaded for instant initial render)
 import { HomePage } from './pages/public/HomePage.jsx';
 import { EventDirectoryPage } from './pages/public/EventDirectoryPage.jsx';
 import { EventDetailPage } from './pages/public/EventDetailPage.jsx';
 import { LoginPage } from './pages/public/LoginPage.jsx';
 import { RegisterPage } from './pages/public/RegisterPage.jsx';
-import { VerifyEmailPage } from './pages/public/VerifyEmailPage.jsx';
-import { ForgotPasswordPage } from './pages/public/ForgotPasswordPage.jsx';
-import { ResetPasswordPage } from './pages/public/ResetPasswordPage.jsx';
-import { AboutPage } from './pages/public/AboutPage.jsx';
-import { ContactPage } from './pages/public/ContactPage.jsx';
 import { NotFoundPage } from './pages/public/NotFoundPage.jsx';
-import { NotificationsPage } from './pages/student/NotificationsPage.jsx';
+
+const lazyPage = (importer, exportName) =>
+  lazy(() => importer().then((m) => ({ default: m[exportName] })));
+
+// Secondary Public Pages
+const VerifyEmailPage = lazyPage(() => import('./pages/public/VerifyEmailPage.jsx'), 'VerifyEmailPage');
+const ForgotPasswordPage = lazyPage(() => import('./pages/public/ForgotPasswordPage.jsx'), 'ForgotPasswordPage');
+const ResetPasswordPage = lazyPage(() => import('./pages/public/ResetPasswordPage.jsx'), 'ResetPasswordPage');
+const AboutPage = lazyPage(() => import('./pages/public/AboutPage.jsx'), 'AboutPage');
+const ContactPage = lazyPage(() => import('./pages/public/ContactPage.jsx'), 'ContactPage');
+const NotificationsPage = lazyPage(() => import('./pages/student/NotificationsPage.jsx'), 'NotificationsPage');
 
 // Student Pages
-import { StudentDashboard } from './pages/student/StudentDashboard.jsx';
-import { MyTicketsPage } from './pages/student/MyTicketsPage.jsx';
-import { MyRegistrationsPage } from './pages/student/MyRegistrationsPage.jsx';
-import { StudentProfilePage } from './pages/student/StudentProfilePage.jsx';
+const StudentDashboard = lazyPage(() => import('./pages/student/StudentDashboard.jsx'), 'StudentDashboard');
+const MyTicketsPage = lazyPage(() => import('./pages/student/MyTicketsPage.jsx'), 'MyTicketsPage');
+const MyRegistrationsPage = lazyPage(() => import('./pages/student/MyRegistrationsPage.jsx'), 'MyRegistrationsPage');
+const StudentProfilePage = lazyPage(() => import('./pages/student/StudentProfilePage.jsx'), 'StudentProfilePage');
 
-// Organizer Pages
-import { OrganizerDashboard } from './pages/organizer/OrganizerDashboard.jsx';
-import { CreateEventPage } from './pages/organizer/CreateEventPage.jsx';
-import { EditEventPage } from './pages/organizer/EditEventPage.jsx';
-import { ManageEventsPage } from './pages/organizer/ManageEventsPage.jsx';
-import { ClubHeadDashboard } from './pages/organizer/ClubHeadDashboard.jsx';
-import { EventRosterPage } from './pages/organizer/EventRosterPage.jsx';
-import { GateScannerPage } from './pages/organizer/GateScannerPage.jsx';
-import { ScannerHubPage } from './pages/organizer/ScannerHubPage.jsx';
+// Organizer & Club Head Pages
+const OrganizerDashboard = lazyPage(() => import('./pages/organizer/OrganizerDashboard.jsx'), 'OrganizerDashboard');
+const CreateEventPage = lazyPage(() => import('./pages/organizer/CreateEventPage.jsx'), 'CreateEventPage');
+const EditEventPage = lazyPage(() => import('./pages/organizer/EditEventPage.jsx'), 'EditEventPage');
+const ManageEventsPage = lazyPage(() => import('./pages/organizer/ManageEventsPage.jsx'), 'ManageEventsPage');
+const ClubHeadDashboard = lazyPage(() => import('./pages/organizer/ClubHeadDashboard.jsx'), 'ClubHeadDashboard');
+const EventRosterPage = lazyPage(() => import('./pages/organizer/EventRosterPage.jsx'), 'EventRosterPage');
+const GateScannerPage = lazyPage(() => import('./pages/organizer/GateScannerPage.jsx'), 'GateScannerPage');
+const ScannerHubPage = lazyPage(() => import('./pages/organizer/ScannerHubPage.jsx'), 'ScannerHubPage');
 
 // Admin Pages
-import { AdminDashboard } from './pages/admin/AdminDashboard.jsx';
-import { ProposalReviewPage } from './pages/admin/ProposalReviewPage.jsx';
-import { UserManagementPage } from './pages/admin/UserManagementPage.jsx';
-import { ClubManagementPage } from './pages/admin/ClubManagementPage.jsx';
-import { VenueManagementPage } from './pages/admin/VenueManagementPage.jsx';
-import { InstitutionalAnalyticsPage } from './pages/admin/InstitutionalAnalyticsPage.jsx';
-import { AuditLogsPage } from './pages/admin/AuditLogsPage.jsx';
+const AdminDashboard = lazyPage(() => import('./pages/admin/AdminDashboard.jsx'), 'AdminDashboard');
+const ProposalReviewPage = lazyPage(() => import('./pages/admin/ProposalReviewPage.jsx'), 'ProposalReviewPage');
+const UserManagementPage = lazyPage(() => import('./pages/admin/UserManagementPage.jsx'), 'UserManagementPage');
+const ClubManagementPage = lazyPage(() => import('./pages/admin/ClubManagementPage.jsx'), 'ClubManagementPage');
+const VenueManagementPage = lazyPage(() => import('./pages/admin/VenueManagementPage.jsx'), 'VenueManagementPage');
+const InstitutionalAnalyticsPage = lazyPage(() => import('./pages/admin/InstitutionalAnalyticsPage.jsx'), 'InstitutionalAnalyticsPage');
+const AuditLogsPage = lazyPage(() => import('./pages/admin/AuditLogsPage.jsx'), 'AuditLogsPage');
+
+function RouteFallback() {
+  return (
+    <div className="min-h-[50vh] flex items-center justify-center p-8">
+      <div className="flex items-center gap-3 text-xs font-semibold text-slate-500">
+        <div className="w-5 h-5 border-2 border-academic-navy border-t-transparent rounded-full animate-spin" />
+        <span>Loading workspace...</span>
+      </div>
+    </div>
+  );
+}
 
 function PublicLayout({ children }) {
   return (
@@ -64,6 +80,7 @@ function App() {
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <ConfigProvider>
         <AuthProvider>
+          <Suspense fallback={<RouteFallback />}>
           <Routes>
             {/* Public Website Routes */}
             <Route path="/" element={<PublicLayout><HomePage /></PublicLayout>} />
@@ -200,6 +217,7 @@ function App() {
             {/* 404 Not Found Page */}
             <Route path="*" element={<PublicLayout><NotFoundPage /></PublicLayout>} />
           </Routes>
+          </Suspense>
         </AuthProvider>
       </ConfigProvider>
     </BrowserRouter>
