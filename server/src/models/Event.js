@@ -145,6 +145,29 @@ const eventSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: ''
+    },
+    pendingAmendment: {
+      status: {
+        type: String,
+        enum: ['NONE', 'PENDING', 'REJECTED'],
+        default: 'NONE'
+      },
+      data: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null
+      },
+      submittedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User'
+      },
+      submittedAt: {
+        type: Date
+      },
+      adminRemarks: {
+        type: String,
+        trim: true,
+        default: ''
+      }
     }
   },
   {

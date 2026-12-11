@@ -9,7 +9,8 @@ import {
   User,
   Clock,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Eye
 } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';
@@ -24,6 +25,7 @@ export const ProposalReviewPage = () => {
 
   // Modal states
   const [selectedProposal, setSelectedProposal] = useState(null);
+  const [inspectingProposal, setInspectingProposal] = useState(null);
   const [actionType, setActionType] = useState(null); // 'APPROVED' or 'REJECTED'
   const [remarks, setRemarks] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -34,9 +36,15 @@ export const ProposalReviewPage = () => {
     setLoading(true);
     setActionError(null);
     try {
-      const { data } = await api.get(`/admin/proposals?status=${status}&page=${page}&limit=10`);
-      setProposals(data.data);
-      setPagination(data.pagination);
+      if (status === 'AMENDMENTS') {
+        const { data } = await api.get('/admin/amendments');
+        setProposals(data.data || []);
+        setPagination({ currentPage: 1, totalPages: 1, totalItems: (data.data || []).length });
+      } else {
+        const { data } = await api.get(`/admin/proposals?status=${status}&page=${page}&limit=10`);
+        setProposals(data.data);
+        setPagination(data.pagination);
+      }
     } catch (err) {
       console.error('Failed to fetch proposals:', err);
     } finally {
@@ -73,14 +81,21 @@ export const ProposalReviewPage = () => {
     setActionError(null);
 
     try {
-      await api.patch(`/admin/proposals/${selectedProposal._id}/review`, {
-        action: actionType,
-        remarks: remarks.trim()
-      });
+      if (statusFilter === 'AMENDMENTS') {
+        await api.patch(`/admin/events/${selectedProposal._id}/amendment`, {
+          decision: actionType === 'APPROVED' ? 'APPROVE' : 'REJECT',
+          remarks: remarks.trim()
+        });
+      } else {
+        await api.patch(`/admin/proposals/${selectedProposal._id}/review`, {
+          action: actionType,
+          remarks: remarks.trim()
+        });
+      }
 
       setFeedbackMessage({
         type: 'success',
-        text: `Proposal "${selectedProposal.title}" has been successfully ${actionType.toLowerCase()}.`
+        text: `${statusFilter === 'AMENDMENTS' ? 'Amendment for' : 'Proposal'} "${selectedProposal.title}" has been successfully ${actionType.toLowerCase()}.`
       });
 
       handleCloseModal();
@@ -115,9 +130,10 @@ export const ProposalReviewPage = () => {
       )}
 
       {/* Filter Tabs */}
-      <div className="flex border-b border-slate-200 space-x-2">
+      <div className="flex flex-wrap border-b border-slate-200 gap-2">
         {[
           { label: 'Pending Approval', value: 'PENDING_APPROVAL' },
+          { label: 'Pending Amendments', value: 'AMENDMENTS' },
           { label: 'Approved', value: 'APPROVED' },
           { label: 'Rejected', value: 'REJECTED' },
           { label: 'All Proposals', value: 'ALL' }
@@ -204,27 +220,37 @@ export const ProposalReviewPage = () => {
                   )}
                 </div>
 
-                {/* Action Buttons for Pending Proposals */}
-                {proposal.status === 'PENDING_APPROVAL' && (
-                  <div className="flex sm:flex-col gap-2 flex-shrink-0">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon={CheckCircle}
-                      onClick={() => handleOpenActionModal(proposal, 'APPROVED')}
-                    >
-                      Approve
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      icon={XCircle}
-                      onClick={() => handleOpenActionModal(proposal, 'REJECTED')}
-                    >
-                      Reject
-                    </Button>
-                  </div>
-                )}
+                {/* Action Buttons */}
+                <div className="flex flex-wrap sm:flex-col gap-2 flex-shrink-0">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    icon={Eye}
+                    onClick={() => setInspectingProposal(proposal)}
+                  >
+                    Inspect Details
+                  </Button>
+                  {(proposal.status === 'PENDING_APPROVAL' || statusFilter === 'AMENDMENTS') && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={CheckCircle}
+                        onClick={() => handleOpenActionModal(proposal, 'APPROVED')}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        icon={XCircle}
+                        onClick={() => handleOpenActionModal(proposal, 'REJECTED')}
+                      >
+                        Reject
+                      </Button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -319,6 +345,94 @@ export const ProposalReviewPage = () => {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Full Proposal Inspection Modal (QA-027, QA-033) */}
+      <Modal
+        isOpen={Boolean(inspectingProposal)}
+        onClose={() => setInspectingProposal(null)}
+        title={inspectingProposal?.title || 'Proposal Inspection'}
+        size="lg"
+      >
+        {inspectingProposal && (
+          <div className="space-y-4 text-xs text-slate-700">
+            {(inspectingProposal.posterUrl || inspectingProposal.bannerUrl) && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2 flex justify-center">
+                <img
+                  src={inspectingProposal.posterUrl || inspectingProposal.bannerUrl}
+                  alt={inspectingProposal.title}
+                  className="max-h-64 w-auto object-contain rounded-lg"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+              <div>
+                <span className="text-slate-400 font-semibold block">Organizer &amp; Department</span>
+                <span className="font-bold text-slate-900">
+                  {inspectingProposal.organizerRef?.fullName} ({inspectingProposal.organizerRef?.department || inspectingProposal.department})
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 font-semibold block">Venue &amp; Event Capacity</span>
+                <span className="font-bold text-slate-900">
+                  {inspectingProposal.venueRef?.name} · {inspectingProposal.maxCapacity} / {inspectingProposal.venueRef?.capacity || '?'} seats
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 font-semibold block">Event Schedule (IST)</span>
+                <span className="font-bold text-slate-900">
+                  {new Date(inspectingProposal.startDate).toLocaleString('en-IN')} – {new Date(inspectingProposal.endDate).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 font-semibold block">Registration Cutoff</span>
+                <span className="font-bold text-slate-900">
+                  {new Date(inspectingProposal.registrationDeadline).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 font-semibold block">Eligibility</span>
+                <span className="font-bold text-slate-900">{inspectingProposal.eligibility || 'Open to all students'}</span>
+              </div>
+              {inspectingProposal.facultyCoordinatorName && (
+                <div>
+                  <span className="text-slate-400 font-semibold block">Faculty Coordinator</span>
+                  <span className="font-bold text-slate-900">
+                    {inspectingProposal.facultyCoordinatorName} {inspectingProposal.facultyCoordinatorPhone ? `(${inspectingProposal.facultyCoordinatorPhone})` : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h4 className="font-bold text-slate-900 mb-1">Full Event Description</h4>
+              <p className="whitespace-pre-wrap leading-relaxed text-slate-600 bg-white p-3 rounded-lg border border-slate-200">
+                {inspectingProposal.description}
+              </p>
+            </div>
+
+            {inspectingProposal.pendingAmendment?.status === 'PENDING' && inspectingProposal.pendingAmendment?.data && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+                <h4 className="font-bold text-amber-900">Proposed Amendment Changes</h4>
+                <div className="space-y-1">
+                  {Object.entries(inspectingProposal.pendingAmendment.data).map(([field, val]) => (
+                    <div key={field} className="text-[11px] flex flex-wrap gap-2">
+                      <span className="font-bold text-slate-800">{field}:</span>
+                      <span className="text-emerald-800 font-semibold">{typeof val === 'object' ? JSON.stringify(val) : String(val)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2">
+              <Button variant="outline" size="sm" onClick={() => setInspectingProposal(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

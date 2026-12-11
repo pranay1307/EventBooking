@@ -8,6 +8,7 @@ import { Modal } from '../../components/common/Modal.jsx';
 
 export const ManageEventsPage = () => {
   const [events, setEvents] = useState([]);
+  const [scopeFilter, setScopeFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -25,10 +26,10 @@ export const ManageEventsPage = () => {
   const [eventReviews, setEventReviews] = useState(null);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
 
-  const fetchEvents = async () => {
+  const fetchEvents = async (scope = scopeFilter) => {
     setLoading(true);
     try {
-      const { data } = await api.get('/events/my-events');
+      const { data } = await api.get(`/events/my-events?scope=${scope}`);
       setEvents(data.data || []);
     } catch (err) {
       console.error('Failed to load events:', err);
@@ -38,8 +39,8 @@ export const ManageEventsPage = () => {
   };
 
   useEffect(() => {
-    fetchEvents();
-  }, []);
+    fetchEvents(scopeFilter);
+  }, [scopeFilter]);
 
   const handleSubmitDraft = async (eventId) => {
     if (!window.confirm('Submit this draft proposal for College Admin review?')) return;
@@ -148,15 +149,41 @@ export const ManageEventsPage = () => {
         </div>
       )}
 
+      {/* Event Context / Lifecycle Scope Filters (QA-022) */}
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: 'ALL', label: 'All Accessible' },
+          { id: 'MY', label: 'My Events' },
+          { id: 'CLUB', label: 'Club Events' },
+          { id: 'ASSIGNED', label: 'Assigned Events' },
+          { id: 'HISTORICAL', label: 'Historical Events' }
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setScopeFilter(tab.id)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              scopeFilter === tab.id
+                ? 'bg-academic-navy text-white border-academic-navy'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {loading ? (
         <div className="py-16 text-center text-xs text-slate-500">Loading events...</div>
       ) : events.length > 0 ? (
         <div className="space-y-4">
           {events.map((evt) => {
-            const isDraft = evt.status === 'DRAFT';
-            const isPending = evt.status === 'PENDING_APPROVAL';
-            const isApproved = ['APPROVED', 'ONGOING', 'COMPLETED'].includes(evt.status);
-            const isRejected = evt.status === 'REJECTED';
+            const effStatus = evt.effectiveStatus || evt.status;
+            const isDraft = effStatus === 'DRAFT';
+            const isPending = effStatus === 'PENDING_APPROVAL';
+            const isApproved = ['APPROVED', 'ONGOING', 'COMPLETED'].includes(effStatus);
+            const isCompleted = effStatus === 'COMPLETED';
+            const isRejected = effStatus === 'REJECTED';
 
             return (
               <div
@@ -171,10 +198,10 @@ export const ManageEventsPage = () => {
                       </span>
                       <Badge
                         variant={
-                          isApproved ? 'success' : isPending ? 'warning' : isRejected ? 'danger' : 'default'
+                          isCompleted ? 'default' : isApproved ? 'success' : isPending ? 'warning' : isRejected ? 'danger' : 'default'
                         }
                       >
-                        {evt.status}
+                        {effStatus.replace('_', ' ')}
                       </Badge>
                     </div>
                     <h2 className="text-base font-bold text-slate-900">{evt.title}</h2>
@@ -293,7 +320,7 @@ export const ManageEventsPage = () => {
                   </div>
 
                   <div>
-                    {evt.status !== 'CANCELLED' && evt.status !== 'COMPLETED' && (
+                    {effStatus !== 'CANCELLED' && !isCompleted && (
                       <button
                         onClick={() => handleCancelEvent(evt._id)}
                         className="text-academic-error hover:underline font-semibold"

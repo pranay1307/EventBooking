@@ -36,7 +36,10 @@ export const OrganizerDashboard = () => {
   }, []);
 
   const totalEvents = events.length;
-  const approvedEvents = events.filter((e) => e.status === 'APPROVED' || e.status === 'ONGOING').length;
+  const approvedEvents = events.filter((e) => {
+    const eff = e.effectiveStatus || e.status;
+    return eff === 'APPROVED' || eff === 'ONGOING';
+  }).length;
   const pendingEvents = events.filter((e) => e.status === 'PENDING_APPROVAL').length;
   const draftEvents = events.filter((e) => e.status === 'DRAFT').length;
 

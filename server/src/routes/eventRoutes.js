@@ -14,7 +14,8 @@ import {
   updateEventMedia,
   getEventTeamAssignments,
   assignEventTeamMember,
-  revokeEventTeamMember
+  revokeEventTeamMember,
+  submitAmendment
 } from '../controllers/eventController.js';
 import { verifyToken, requireOrganizerCapability } from '../middlewares/authMiddleware.js';
 import { checkEventAction } from '../middlewares/ownershipMiddleware.js';
@@ -44,6 +45,7 @@ router.post('/', verifyToken, requireOrganizerCapability, createProposal);
 
 // Proposal modifications with scope-aware ownership checks
 router.put('/:id', verifyToken, requireOrganizerCapability, checkEventAction('EDIT_EVENT'), updateProposal);
+router.post('/:id/amendment', verifyToken, requireOrganizerCapability, checkEventAction('EDIT_EVENT'), submitAmendment);
 router.patch('/:id/media', verifyToken, checkEventAction('MANAGE_MEDIA'), updateEventMedia);
 router.patch('/:id/submit', verifyToken, requireOrganizerCapability, checkEventAction('SUBMIT_EVENT'), submitDraft);
 router.put('/:id/resubmit', verifyToken, requireOrganizerCapability, checkEventAction('EDIT_EVENT'), resubmitProposal);

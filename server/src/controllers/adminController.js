@@ -670,3 +670,202 @@ export const getAuditLogs = catchAsync(async (req, res) => {
     }
   });
 });
+
+/**
+ * QA-033: List approved events with pending amendments for Admin review
+ */
+export const getPendingAmendments = catchAsync(async (req, res) => {
+  const events = await Event.find({ 'pendingAmendment.status': 'PENDING' })
+    .populate('venueRef', 'name block capacity')
+    .populate('clubRef', 'name logoUrl organizationType')
+    .populate('organizerRef', 'fullName email department')
+    .populate('pendingAmendment.submittedBy', 'fullName email')
+    .sort({ 'pendingAmendment.submittedAt': -1 });
+
+  res.status(200).json({
+    success: true,
+    data: events
+  });
+});
+
+/**
+ * QA-033: Approve or reject a pending event amendment with transactional venue OCC & capacity revalidation
+ */
+export const reviewAmendment = catchAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const { decision, remarks } = req.body;
+
+  if (!['APPROVE', 'REJECT'].includes(decision)) {
+    return next(new AppError('Invalid amendment decision. Must be APPROVE or REJECT.', 400));
+  }
+
+  if (decision === 'REJECT' && (!remarks || String(remarks).trim().length < 3)) {
+    return next(new AppError('Rejection remarks are required when rejecting an amendment.', 400));
+  }
+
+  const session = await mongoose.startSession();
+  let updatedEvent;
+
+  try {
+    await session.withTransaction(async () => {
+      const event = await Event.findById(id).session(session);
+      if (!event) throw new AppError('Event not found.', 404);
+      if (event.pendingAmendment?.status !== 'PENDING' || !event.pendingAmendment?.data) {
+        throw new AppError('No pending amendment found for this event.', 400);
+      }
+
+      const proposed = event.pendingAmendment.data;
+
+      if (decision === 'REJECT') {
+        event.pendingAmendment.status = 'REJECTED';
+        event.pendingAmendment.adminRemarks = String(remarks).trim();
+        await event.save({ session });
+
+        await ApprovalLog.create(
+          [
+            {
+              eventId: event._id,
+              adminId: req.user._id,
+              decision: 'REJECTED',
+              remarks: `[Amendment Rejected] ${String(remarks).trim()}`
+            }
+          ],
+          { session }
+        );
+
+        await Notification.create(
+          [
+            {
+              recipientId: event.pendingAmendment.submittedBy || event.organizerRef,
+              title: `Amendment Rejected: ${event.title}`,
+              message: `Your proposed amendment for "${event.title}" was rejected: ${String(remarks).trim()}`,
+              type: 'REJECTION',
+              relatedEventId: event._id
+            }
+          ],
+          { session }
+        );
+
+        updatedEvent = event;
+        return;
+      }
+
+      // APPROVE path: revalidate venue, capacity, and schedule inside transaction
+      const targetVenueId = proposed.venueRef || event.venueRef;
+      const venue = await Venue.findById(targetVenueId).session(session);
+      if (!venue || !venue.isAvailable) {
+        throw new AppError('Target venue is unavailable or not found.', 400);
+      }
+
+      const nextStart = new Date(proposed.startDate || event.startDate);
+      const nextEnd = new Date(proposed.endDate || event.endDate);
+      const nextDeadline = new Date(proposed.registrationDeadline || event.registrationDeadline);
+      const nextCap = Number(proposed.maxCapacity !== undefined ? proposed.maxCapacity : event.maxCapacity);
+
+      if (nextCap > venue.capacity) {
+        throw new AppError(`Amended capacity (${nextCap}) exceeds venue capacity (${venue.capacity}).`, 400);
+      }
+      if (nextCap < event.registeredCount) {
+        throw new AppError(
+          `Amended capacity (${nextCap}) cannot be lower than current registrations (${event.registeredCount}).`,
+          400
+        );
+      }
+      if (nextStart >= nextEnd) {
+        throw new AppError('Event end date must be after start date.', 400);
+      }
+      if (nextDeadline >= nextStart) {
+        throw new AppError('Registration deadline must be prior to event start date.', 400);
+      }
+
+      const conflict = await Event.findOne({
+        _id: { $ne: event._id },
+        venueRef: venue._id,
+        status: { $in: [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING] },
+        startDate: { $lt: nextEnd },
+        endDate: { $gt: nextStart }
+      }).session(session);
+
+      if (conflict) {
+        throw new AppError(
+          `Venue booking conflict detected with "${conflict.title}".`,
+          409
+        );
+      }
+
+      await Venue.findOneAndUpdate(
+        { _id: venue._id, bookingVersion: venue.bookingVersion },
+        { $inc: { bookingVersion: 1 } },
+        { session }
+      );
+
+      for (const [k, v] of Object.entries(proposed)) {
+        event[k] = v;
+      }
+      event.pendingAmendment = {
+        status: 'NONE',
+        data: null,
+        submittedBy: undefined,
+        submittedAt: undefined,
+        adminRemarks: ''
+      };
+
+      await event.save({ session });
+
+      await ApprovalLog.create(
+        [
+          {
+            eventId: event._id,
+            adminId: req.user._id,
+            decision: 'APPROVED',
+            remarks: remarks ? `[Amendment Approved] ${String(remarks).trim()}` : '[Amendment Approved]'
+          }
+        ],
+        { session }
+      );
+
+      const registrations = await Registration.find({
+        eventId: event._id,
+        status: 'REGISTERED'
+      })
+        .select('studentId')
+        .session(session);
+
+      if (registrations.length > 0) {
+        await Notification.insertMany(
+          registrations.map((r) => ({
+            recipientId: r.studentId,
+            title: `Event Schedule/Details Updated: ${event.title}`,
+            message: `Important update for "${event.title}": event details have been updated and approved by administration. Please check the event page.`,
+            type: 'ANNOUNCEMENT',
+            relatedEventId: event._id,
+            redirectUrl: `/events/${event._id}`
+          })),
+          { session }
+        );
+      }
+
+      updatedEvent = event;
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetEventId: updatedEvent._id,
+    category: 'EVENT',
+    action: decision === 'APPROVE' ? 'AMENDMENT_APPROVED' : 'AMENDMENT_REJECTED',
+    scope: `EVENT:${updatedEvent._id}`,
+    metadata: { remarks: remarks || '' }
+  });
+
+  res.status(200).json({
+    success: true,
+    message:
+      decision === 'APPROVE'
+        ? 'Event amendment approved and registered participants notified.'
+        : 'Event amendment rejected.',
+    data: updatedEvent
+  });
+});

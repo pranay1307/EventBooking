@@ -6,7 +6,9 @@ import {
   updateUserRole,
   toggleUserStatus,
   getAnalyticsOverview,
-  getAuditLogs
+  getAuditLogs,
+  getPendingAmendments,
+  reviewAmendment
 } from '../controllers/adminController.js';
 import { updateCampusConfig } from '../controllers/configController.js';
 import { verifyToken, authorizeRoles } from '../middlewares/authMiddleware.js';
@@ -19,6 +21,8 @@ router.use(verifyToken, authorizeRoles(ROLES.ADMIN));
 
 router.get('/proposals', getProposals);
 router.patch('/proposals/:id/review', reviewProposal);
+router.get('/amendments', getPendingAmendments);
+router.patch('/events/:id/amendment', reviewAmendment);
 
 router.get('/users', getUsers);
 router.patch('/users/:id/role', updateUserRole);

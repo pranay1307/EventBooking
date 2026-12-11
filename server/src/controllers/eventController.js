@@ -446,7 +446,7 @@ const applyProposalUpdates = async ({ event, body, user }) => {
   const allowedFields = [
     'title', 'description', 'category', 'department',
     'startDate', 'endDate', 'registrationDeadline', 'maxCapacity',
-    'tags', 'eligibility', 'facultyCoordinatorName', 'facultyCoordinatorPhone'
+    'tags', 'eligibility', 'eligibilityCriteria', 'facultyCoordinatorName', 'facultyCoordinatorPhone'
   ];
 
   allowedFields.forEach((field) => {
@@ -651,9 +651,21 @@ export const resubmitProposal = catchAsync(async (req, res, next) => {
  */
 export const cancelEvent = catchAsync(async (req, res, next) => {
   const event = req.event;
+  const now = new Date();
+  const isTimeCompleted =
+    event.endDate &&
+    new Date(event.endDate) < now &&
+    [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING].includes(event.status);
 
-  if (event.status === EVENT_STATUS.COMPLETED || event.status === EVENT_STATUS.CANCELLED) {
-    return next(new AppError(`Cannot cancel event in "${event.status}" status.`, 400));
+  if (event.status === EVENT_STATUS.COMPLETED || event.status === EVENT_STATUS.CANCELLED || isTimeCompleted) {
+    return next(
+      new AppError(
+        isTimeCompleted
+          ? 'Completed events cannot be cancelled.'
+          : `Cannot cancel event in "${event.status}" status.`,
+        400
+      )
+    );
   }
 
   event.status = EVENT_STATUS.CANCELLED;
@@ -682,39 +694,165 @@ export const cancelEvent = catchAsync(async (req, res, next) => {
  * Get all events organized by or scoped to the current user (personal + active clubs + temp event assignments)
  */
 export const getMyEvents = catchAsync(async (req, res) => {
-  const { status } = req.query;
+  const { status, scope = 'ALL' } = req.query;
   const caps = await getUserCapabilities(req.user);
-
-  const orConditions = [
-    { organizerRef: req.user._id },
-    {
-      teamAssignments: {
-        $elemMatch: {
-          userId: req.user._id,
-          status: 'ACTIVE'
-        }
-      }
-    }
-  ];
+  const now = new Date();
 
   const scopedClubIds = [...new Set([...caps.headedClubIds, ...caps.organizedClubIds])];
-  if (scopedClubIds.length > 0) {
-    orConditions.push({ clubRef: { $in: scopedClubIds } });
+  const orConditions = [];
+
+  if (scope === 'MY') {
+    orConditions.push({ organizerRef: req.user._id });
+  } else if (scope === 'CLUB') {
+    if (scopedClubIds.length > 0) {
+      orConditions.push({ clubRef: { $in: scopedClubIds } });
+    }
+  } else if (scope === 'ASSIGNED') {
+    orConditions.push({
+      teamAssignments: {
+        $elemMatch: { userId: req.user._id, status: 'ACTIVE' }
+      }
+    });
+    if (caps.eventAssignments?.length > 0) {
+      orConditions.push({ _id: { $in: caps.eventAssignments.map((a) => a.eventId) } });
+    }
+  } else {
+    orConditions.push({ organizerRef: req.user._id });
+    orConditions.push({
+      teamAssignments: {
+        $elemMatch: { userId: req.user._id, status: 'ACTIVE' }
+      }
+    });
+    if (scopedClubIds.length > 0) {
+      orConditions.push({ clubRef: { $in: scopedClubIds } });
+    }
+  }
+
+  if (orConditions.length === 0) {
+    return res.status(200).json({ success: true, data: [] });
   }
 
   const query = { $or: orConditions };
-  if (status && status !== 'ALL') {
+  if (scope === 'HISTORICAL') {
+    query.$and = [
+      {
+        $or: [
+          { status: { $in: [EVENT_STATUS.COMPLETED, EVENT_STATUS.CANCELLED] } },
+          { status: { $in: [EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING] }, endDate: { $lt: now } }
+        ]
+      }
+    ];
+  } else if (status && status !== 'ALL') {
     query.status = status;
   }
 
   const events = await Event.find(query)
     .populate('venueRef', 'name block capacity')
     .populate('clubRef', 'name slug logoUrl organizationType status validUntil')
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const enriched = events.map((ev) => {
+    let effectiveStatus = ev.status;
+    if ([EVENT_STATUS.APPROVED, EVENT_STATUS.ONGOING].includes(ev.status) && ev.endDate) {
+      if (new Date(ev.endDate) < now) {
+        effectiveStatus = EVENT_STATUS.COMPLETED;
+      } else if (ev.startDate && new Date(ev.startDate) <= now) {
+        effectiveStatus = EVENT_STATUS.ONGOING;
+      }
+    }
+    return { ...ev, effectiveStatus };
+  });
 
   res.status(200).json({
     success: true,
-    data: events
+    data: enriched
+  });
+});
+
+/**
+ * Submit a controlled amendment for an APPROVED event (QA-033)
+ * Keeps the live public event unchanged until Admin approves the amendment.
+ */
+export const submitAmendment = catchAsync(async (req, res, next) => {
+  const event = req.event;
+
+  if (event.status !== EVENT_STATUS.APPROVED) {
+    return next(new AppError('Amendments can only be submitted for APPROVED upcoming events.', 400));
+  }
+  if (event.endDate && new Date(event.endDate) < new Date()) {
+    return next(new AppError('Completed events cannot be amended.', 400));
+  }
+
+  const materialFields = [
+    'title',
+    'description',
+    'category',
+    'startDate',
+    'endDate',
+    'registrationDeadline',
+    'venueRef',
+    'maxCapacity',
+    'eligibility',
+    'eligibilityCriteria',
+    'tags',
+    'facultyCoordinatorName',
+    'facultyCoordinatorPhone'
+  ];
+
+  const proposedData = {};
+  for (const field of materialFields) {
+    if (req.body[field] !== undefined) {
+      proposedData[field] = req.body[field];
+    }
+  }
+
+  if (Object.keys(proposedData).length === 0) {
+    return next(new AppError('Please provide at least one field to amend.', 400));
+  }
+
+  const targetVenueId = proposedData.venueRef || event.venueRef;
+  const venue = await Venue.findById(targetVenueId);
+  if (!venue || !venue.isAvailable) {
+    return next(new AppError('Selected venue is unavailable or not found.', 400));
+  }
+
+  const nextStart = proposedData.startDate || event.startDate;
+  const nextEnd = proposedData.endDate || event.endDate;
+  const nextDeadline = proposedData.registrationDeadline || event.registrationDeadline;
+  const nextCap = Number(proposedData.maxCapacity !== undefined ? proposedData.maxCapacity : event.maxCapacity);
+
+  if (nextCap < event.registeredCount) {
+    return next(
+      new AppError(
+        `New capacity (${nextCap}) cannot be lower than current active registrations (${event.registeredCount}).`,
+        400
+      )
+    );
+  }
+
+  validateScheduleAndCapacity({
+    startDate: nextStart,
+    endDate: nextEnd,
+    registrationDeadline: nextDeadline,
+    maxCapacity: nextCap,
+    venue
+  });
+
+  event.pendingAmendment = {
+    status: 'PENDING',
+    data: proposedData,
+    submittedBy: req.user._id,
+    submittedAt: new Date(),
+    adminRemarks: ''
+  };
+
+  await event.save();
+
+  res.status(200).json({
+    success: true,
+    message: 'Event amendment submitted for administrative review. Live event details remain unchanged until approved.',
+    data: event
   });
 });
 
