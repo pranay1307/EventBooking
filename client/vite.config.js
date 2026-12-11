@@ -14,11 +14,20 @@ export default defineConfig({
     }
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'react-router-dom'],
-          ui: ['lucide-react', 'motion', 'axios']
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('react-router') || id.includes('react-dom') || id.includes('/react/')) {
+              return 'vendor';
+            }
+            if (id.includes('lucide-react') || id.includes('motion') || id.includes('axios')) {
+              return 'ui';
+            }
+            if (id.includes('html5-qrcode') || id.includes('qrcode.react')) {
+              return 'qr';
+            }
+          }
         }
       }
     }

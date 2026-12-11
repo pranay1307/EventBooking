@@ -10,7 +10,8 @@ import { recordAuditLog } from '../models/AuditLog.js';
 import {
   authorizeClubManagement,
   isClubActiveAndUnexpired,
-  isMembershipActiveAndUnexpired
+  isMembershipActiveAndUnexpired,
+  validateScopedRoleRequirements
 } from '../services/authorizationService.js';
 import { hashToken } from '../services/authService.js';
 import { dispatchInvitationEmail } from '../services/emailService.js';
@@ -78,21 +79,18 @@ export const sendInvitation = catchAsync(async (req, res, next) => {
   }
 
   const allowedInviteRoles = ['ORGANIZER', 'TEMP_ORGANIZER', 'VOLUNTEER'];
-  const resolvedRole = allowedInviteRoles.includes(role) ? role : 'ORGANIZER';
-
-  let validatedEventIds = [];
-  if (Array.isArray(assignedEvents) && assignedEvents.length > 0) {
-    const evts = await Event.find({ _id: { $in: assignedEvents }, clubRef: club._id }).select('_id');
-    validatedEventIds = evts.map((e) => e._id);
+  if (role !== undefined && !allowedInviteRoles.includes(role)) {
+    return next(new AppError('Invalid invitation role. Must be ORGANIZER, TEMP_ORGANIZER, or VOLUNTEER.', 400));
   }
+  const resolvedRole = role || 'ORGANIZER';
 
-  let parsedMembershipExpiry;
-  if (membershipExpiresAt) {
-    parsedMembershipExpiry = new Date(membershipExpiresAt);
-    if (Number.isNaN(parsedMembershipExpiry.getTime()) || parsedMembershipExpiry <= new Date()) {
-      return next(new AppError('Membership expiration date must be in the future.', 400));
-    }
-  }
+  const { validatedEventIds, parsedExpiry: parsedMembershipExpiry } =
+    await validateScopedRoleRequirements({
+      role: resolvedRole,
+      clubId: club._id,
+      assignedEvents,
+      membershipExpiresAt
+    });
 
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashToken(rawToken);
@@ -184,9 +182,20 @@ export const resendInvitation = catchAsync(async (req, res, next) => {
 
   await authorizeClubManagement(req.user, invitation.clubId);
 
+  if (!isClubActiveAndUnexpired(invitation.clubId)) {
+    return next(new AppError('Cannot resend invitation for an inactive or expired organization.', 400));
+  }
+
   if (!['PENDING', 'EXPIRED'].includes(invitation.status)) {
     return next(new AppError(`Cannot resend invitation with status "${invitation.status}".`, 400));
   }
+
+  await validateScopedRoleRequirements({
+    role: invitation.role,
+    clubId: invitation.clubId._id,
+    assignedEvents: invitation.assignedEvents,
+    membershipExpiresAt: invitation.membershipExpiresAt
+  });
 
   const now = Date.now();
   if (invitation.status === 'PENDING' && invitation.lastSentAt && now - new Date(invitation.lastSentAt).getTime() < 60000) {
@@ -370,13 +379,22 @@ export const acceptInvitation = catchAsync(async (req, res, next) => {
         claimed.membershipExpiresAt ||
         (club.organizationType === 'TEMPORARY_TEAM' ? club.validUntil : undefined);
 
+      // Re-validate scoped role requirements on acceptance (QA-001, QA-002)
+      const { validatedEventIds } = await validateScopedRoleRequirements({
+        role: claimed.role,
+        clubId: club._id,
+        assignedEvents: claimed.assignedEvents,
+        membershipExpiresAt: effectiveExpiry,
+        now
+      });
+
       await ClubMembership.findOneAndUpdate(
         { clubId: club._id, userId: req.user._id },
         {
           $set: {
             role: claimed.role,
             designation: claimed.designation,
-            assignedEvents: claimed.assignedEvents || [],
+            assignedEvents: validatedEventIds,
             expiresAt: effectiveExpiry,
             status: 'ACTIVE',
             assignedBy: claimed.invitedBy

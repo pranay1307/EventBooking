@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Club } from '../models/Club.js';
 import { ClubMembership } from '../models/ClubMembership.js';
 import { Event } from '../models/Event.js';
@@ -328,7 +329,8 @@ export const validateClubEventCreationAuthority = async (user, clubId) => {
         throw new AppError('Forbidden: Your club membership is inactive or expired.', 403);
       }
       const perms = getEffectivePermissions(membership.role, membership.permissions);
-      if (['CLUB_HEAD', 'ORGANIZER'].includes(membership.role) && perms.has('CREATE_EVENT')) {
+      const isEventScopedOnly = Array.isArray(membership.assignedEvents) && membership.assignedEvents.length > 0;
+      if (['CLUB_HEAD', 'ORGANIZER'].includes(membership.role) && perms.has('CREATE_EVENT') && !isEventScopedOnly) {
         return club;
       }
       throw new AppError('Forbidden: Your role in this club does not permit creating events.', 403);
@@ -458,4 +460,78 @@ export const evaluateEventPermission = async (user, event, action) => {
   }
 
   return { allowed: false, reason: 'Forbidden: You do not have permission to perform this action on this event.' };
+};
+
+/**
+ * Validates scoped role requirements (QA-001, QA-002):
+ * - ORGANIZER: optional assignedEvents (if provided, must exist & belong to club), optional future expiry.
+ * - TEMP_ORGANIZER & VOLUNTEER: MUST have >= 1 valid assignedEvent belonging to club AND valid future expiry.
+ */
+export const validateScopedRoleRequirements = async ({
+  role,
+  clubId,
+  assignedEvents,
+  membershipExpiresAt,
+  now = new Date()
+}) => {
+  const isTempScopedRole = ['TEMP_ORGANIZER', 'VOLUNTEER'].includes(role);
+
+  let parsedExpiry;
+  if (membershipExpiresAt !== undefined && membershipExpiresAt !== null && membershipExpiresAt !== '') {
+    parsedExpiry = new Date(membershipExpiresAt);
+    if (Number.isNaN(parsedExpiry.getTime()) || parsedExpiry <= now) {
+      throw new AppError('Membership expiration date must be a valid future date and time.', 400);
+    }
+  } else if (isTempScopedRole) {
+    throw new AppError(
+      `${role === 'VOLUNTEER' ? 'Attendance Volunteer' : 'Temporary Event Organizer'} assignments require a valid future membership expiration date.`,
+      400
+    );
+  }
+
+  const rawEventIds = Array.isArray(assignedEvents) ? assignedEvents.filter(Boolean) : [];
+  const uniqueEventIds = Array.from(new Set(rawEventIds.map((id) => String(id))));
+
+  if (isTempScopedRole && uniqueEventIds.length === 0) {
+    const eligibleCount = await Event.countDocuments({
+      clubRef: clubId,
+      status: { $nin: [EVENT_STATUS.CANCELLED, EVENT_STATUS.REJECTED] }
+    });
+    if (eligibleCount === 0) {
+      throw new AppError(
+        'This organization has no eligible events. Temporary Event Organizer and Attendance Volunteer invitations require at least one event belonging to this organization.',
+        400
+      );
+    }
+    throw new AppError(
+      `${role === 'VOLUNTEER' ? 'Attendance Volunteer' : 'Temporary Event Organizer'} assignments require at least one assigned event.`,
+      400
+    );
+  }
+
+  let validatedEventIds = [];
+  if (uniqueEventIds.length > 0) {
+    for (const id of uniqueEventIds) {
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        throw new AppError('Invalid event identifier in assignedEvents.', 400);
+      }
+    }
+    const matchingEvents = await Event.find({
+      _id: { $in: uniqueEventIds },
+      clubRef: clubId
+    }).select('_id status');
+
+    if (matchingEvents.length !== uniqueEventIds.length) {
+      throw new AppError(
+        'One or more assigned events do not exist or do not belong to this organization.',
+        403
+      );
+    }
+    validatedEventIds = matchingEvents.map((e) => e._id);
+  }
+
+  return {
+    validatedEventIds,
+    parsedExpiry
+  };
 };

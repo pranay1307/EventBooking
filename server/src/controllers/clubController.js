@@ -7,7 +7,9 @@ import { recordAuditLog } from '../models/AuditLog.js';
 import {
   isClubActiveAndUnexpired,
   isMembershipActiveAndUnexpired,
-  authorizeClubManagement
+  authorizeClubManagement,
+  validateScopedRoleRequirements,
+  getEffectivePermissions
 } from '../services/authorizationService.js';
 import { verifyAndAttachMediaAssets, safeCleanupReplacedMedia } from './mediaController.js';
 import { ROLES, EVENT_STATUS } from '../config/constants.js';
@@ -573,38 +575,35 @@ export const updateClubMember = catchAsync(async (req, res, next) => {
     return next(new AppError('Only campus administrators can alter a Club Head record.', 403));
   }
 
-  if (role !== undefined) {
-    if (!['ORGANIZER', 'TEMP_ORGANIZER', 'VOLUNTEER'].includes(role)) {
-      return next(new AppError('Invalid member role. Must be ORGANIZER, TEMP_ORGANIZER, or VOLUNTEER.', 400));
-    }
-    membership.role = role;
+  const nextRole = role !== undefined ? role : membership.role;
+  if (role !== undefined && !['ORGANIZER', 'TEMP_ORGANIZER', 'VOLUNTEER'].includes(role)) {
+    return next(new AppError('Invalid member role. Must be ORGANIZER, TEMP_ORGANIZER, or VOLUNTEER.', 400));
   }
 
-  if (designation !== undefined) membership.designation = String(designation).trim() || membership.designation;
+  const nextExpiry =
+    expiresAt !== undefined
+      ? (expiresAt === null || expiresAt === '' ? undefined : expiresAt)
+      : membership.expiresAt;
 
-  if (expiresAt !== undefined) {
-    if (expiresAt === null || expiresAt === '') {
-      membership.expiresAt = undefined;
-    } else {
-      const parsed = new Date(expiresAt);
-      if (Number.isNaN(parsed.getTime())) {
-        return next(new AppError('Invalid expiration date.', 400));
-      }
-      membership.expiresAt = parsed;
-    }
-  }
+  const nextAssignedEvents = Array.isArray(assignedEvents) ? assignedEvents : membership.assignedEvents;
 
-  if (Array.isArray(assignedEvents)) {
-    // Ensure assigned events belong to this club
-    const validEvents = await Event.find({
-      _id: { $in: assignedEvents },
-      clubRef: club._id
-    }).select('_id');
-    membership.assignedEvents = validEvents.map((e) => e._id);
+  const { validatedEventIds, parsedExpiry } = await validateScopedRoleRequirements({
+    role: nextRole,
+    clubId: club._id,
+    assignedEvents: nextAssignedEvents,
+    membershipExpiresAt: nextExpiry
+  });
+
+  membership.role = nextRole;
+  membership.expiresAt = parsedExpiry;
+  membership.assignedEvents = validatedEventIds;
+
+  if (designation !== undefined) {
+    membership.designation = String(designation).trim();
   }
 
   if (Array.isArray(permissions)) {
-    membership.permissions = permissions;
+    membership.permissions = Array.from(getEffectivePermissions(nextRole, permissions));
   }
 
   await membership.save();
