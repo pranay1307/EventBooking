@@ -6,7 +6,7 @@
 ![Express](https://img.shields.io/badge/Express-v4.19-000000?logo=express&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-Atlas%20ReplicaSet-47A248?logo=mongodb&logoColor=white)
 ![React](https://img.shields.io/badge/React-v18.3-61DAFB?logo=react&logoColor=black)
-![Vite](https://img.shields.io/badge/Vite-v5.4-646CFF?logo=vite&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-v8.4-646CFF?logo=vite&logoColor=white)
 ![TailwindCSS](https://img.shields.io/badge/TailwindCSS-v3.4-06B6D4?logo=tailwind-css&logoColor=white)
 
 ---
