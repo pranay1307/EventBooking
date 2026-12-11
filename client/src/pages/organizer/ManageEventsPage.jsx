@@ -228,7 +228,9 @@ export const ManageEventsPage = () => {
                   </div>
                   <div>
                     <span className="text-slate-400 block text-[10px] uppercase font-bold">Registered Count</span>
-                    <span className="font-semibold text-slate-800">{evt.registeredCount || 0} Students</span>
+                    <span className="font-semibold text-slate-800">
+                      {evt.registeredCount || 0} {(evt.registeredCount || 0) === 1 ? 'Student' : 'Students'}
+                    </span>
                   </div>
                   <div>
                     <span className="text-slate-400 block text-[10px] uppercase font-bold">Faculty Lead</span>

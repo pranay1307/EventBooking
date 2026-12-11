@@ -6,6 +6,9 @@ import { Feedback } from '../models/Feedback.js';
 import { User } from '../models/User.js';
 import { getOrCreateCampusConfig } from '../models/CampusConfig.js';
 import { recordAuditLog } from '../models/AuditLog.js';
+import { EmailDeliveryLog } from '../models/EmailDeliveryLog.js';
+import { dispatchAnnouncementEmail } from '../services/emailService.js';
+import { config } from '../config/environment.js';
 import {
   validateClubEventCreationAuthority,
   evaluateEventPermission,
@@ -861,7 +864,7 @@ export const submitAmendment = catchAsync(async (req, res, next) => {
  */
 export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
   const event = req.event;
-  const { title, message } = req.body;
+  const { title, message, sendEmail = true } = req.body;
 
   if (!title || !String(title).trim() || !message || !String(message).trim()) {
     return next(new AppError('Announcement title and message are required.', 400));
@@ -874,21 +877,31 @@ export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
   const registrations = await Registration.find({
     eventId: event._id,
     status: { $in: ['REGISTERED', 'ATTENDED'] }
-  }).select('studentId');
+  }).populate('studentId', 'fullName email isActive');
 
-  const recipientIds = [...new Set(registrations.map((r) => r.studentId.toString()))];
+  const uniqueRecipientsMap = new Map();
+  for (const reg of registrations) {
+    if (reg.studentId && reg.studentId._id) {
+      const key = reg.studentId._id.toString();
+      if (!uniqueRecipientsMap.has(key)) {
+        uniqueRecipientsMap.set(key, reg.studentId);
+      }
+    }
+  }
 
-  // Always record announcement attempt only when recipients exist, OR report honest 0 delivery
-  if (recipientIds.length === 0) {
+  const recipients = Array.from(uniqueRecipientsMap.values());
+
+  if (recipients.length === 0) {
     return res.status(200).json({
       success: true,
       recipientCount: 0,
+      emailSummary: { attempted: 0, sent: 0, failed: 0 },
       message: 'No eligible participants (REGISTERED or ATTENDED) currently enrolled for this event.'
     });
   }
 
-  const notifications = recipientIds.map((studentId) => ({
-    recipientId: studentId,
+  const notifications = recipients.map((student) => ({
+    recipientId: student._id,
     title: `Announcement: ${event.title} - ${cleanTitle}`,
     message: cleanMessage,
     type: 'ANNOUNCEMENT',
@@ -896,6 +909,54 @@ export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
   }));
 
   await Notification.insertMany(notifications);
+
+  let emailAttempted = 0;
+  let emailSent = 0;
+  let emailFailed = 0;
+
+  if (sendEmail !== false) {
+    const batchKey = Date.now();
+    const eventUrl = `${config.clientUrl}/events/${event.slug || event._id}`;
+
+    for (const student of recipients) {
+      if (!student.email || !student.isActive) continue;
+      emailAttempted += 1;
+      const dedupeKey = `announcement_${event._id}_${batchKey}_${student._id}`;
+      try {
+        await dispatchAnnouncementEmail({
+          email: student.email,
+          fullName: student.fullName,
+          eventTitle: event.title,
+          announcementTitle: cleanTitle,
+          message: cleanMessage,
+          eventUrl
+        });
+        emailSent += 1;
+        await EmailDeliveryLog.create({
+          recipientEmail: student.email,
+          recipientUserId: student._id,
+          emailType: 'ANNOUNCEMENT',
+          dedupeKey,
+          status: 'SENT',
+          attempts: 1,
+          lastAttemptAt: new Date(),
+          deliveredAt: new Date()
+        });
+      } catch (mailErr) {
+        emailFailed += 1;
+        await EmailDeliveryLog.create({
+          recipientEmail: student.email,
+          recipientUserId: student._id,
+          emailType: 'ANNOUNCEMENT',
+          dedupeKey,
+          status: 'FAILED',
+          attempts: 1,
+          lastAttemptAt: new Date(),
+          errorMessage: mailErr?.message || 'Announcement email dispatch failed'
+        });
+      }
+    }
+  }
 
   if (!Array.isArray(event.announcements)) {
     event.announcements = [];
@@ -905,14 +966,24 @@ export const broadcastAnnouncement = catchAsync(async (req, res, next) => {
     message: cleanMessage,
     sentBy: req.user._id,
     sentAt: new Date(),
-    recipientCount: recipientIds.length
+    recipientCount: recipients.length
   });
   await event.save({ validateModifiedOnly: true });
 
+  const emailNote =
+    sendEmail !== false && emailAttempted > 0
+      ? ` Email delivery: ${emailSent} sent, ${emailFailed} failed.`
+      : '';
+
   res.status(200).json({
     success: true,
-    recipientCount: recipientIds.length,
-    message: `Announcement broadcasted to ${recipientIds.length} eligible participant${recipientIds.length === 1 ? '' : 's'}.`
+    recipientCount: recipients.length,
+    emailSummary: {
+      attempted: emailAttempted,
+      sent: emailSent,
+      failed: emailFailed
+    },
+    message: `Announcement sent in-app to ${recipients.length} eligible participant${recipients.length === 1 ? '' : 's'}.${emailNote}`
   });
 });
 

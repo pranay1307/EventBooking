@@ -514,3 +514,55 @@ export const dispatchClubHeadAppointmentEmail = async ({
     meta: { type: 'CLUB_HEAD_APPOINTMENT', clubName }
   });
 };
+
+/**
+ * Stage 5: Event Announcement Email — sent to eligible REGISTERED / ATTENDED participants.
+ */
+export const dispatchAnnouncementEmail = async ({
+  email,
+  fullName,
+  eventTitle,
+  announcementTitle,
+  message,
+  eventUrl,
+  campusName
+}) => {
+  const firstName = fullName ? fullName.split(' ')[0] : 'Participant';
+  const institution = campusName || config.campus.name;
+  const targetUrl = eventUrl || `${config.clientUrl}/events`;
+
+  const subject = `[${eventTitle}] ${announcementTitle} — EventNest`;
+  const text = `Hi ${firstName},\n\nNew announcement for ${eventTitle}:\n${announcementTitle}\n\n${message}\n\nView event details: ${targetUrl}`;
+
+  const html = `
+    <div style="font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; overflow: hidden;">
+      <div style="background: #142B4A; padding: 24px 32px;">
+        <span style="color: #FFFFFF; font-size: 20px; font-weight: 700;">EventNest</span>
+        <span style="color: #94A3B8; font-size: 13px; margin-left: 8px;">${institution}</span>
+      </div>
+      <div style="padding: 28px 32px;">
+        <div style="display: inline-block; background: #EEF2FF; border: 1px solid #C7D2FE; color: #3730A3; padding: 4px 12px; border-radius: 6px; font-size: 11px; font-weight: 600; margin-bottom: 14px;">
+          Event Announcement
+        </div>
+        <h2 style="margin: 0 0 6px; color: #0F172A; font-size: 18px; font-weight: 700;">${announcementTitle}</h2>
+        <p style="margin: 0 0 16px; color: #64748B; font-size: 13px; font-weight: 600;">${eventTitle}</p>
+        <p style="margin: 0 0 22px; color: #334155; font-size: 14px; line-height: 1.6; white-space: pre-line;">${message}</p>
+        <a href="${targetUrl}" style="display: inline-block; background: #142B4A; color: #FFFFFF; padding: 10px 22px; border-radius: 8px; text-decoration: none; font-size: 13px; font-weight: 600;">
+          View Event Details
+        </a>
+      </div>
+      <div style="padding: 16px 32px; background: #F8FAFC; border-top: 1px solid #E2E8F0;">
+        <p style="margin: 0; color: #94A3B8; font-size: 11px; text-align: center;">
+          © ${new Date().getFullYear()} ${institution} · EventNest
+        </p>
+      </div>
+    </div>`;
+
+  return dispatchMail({
+    to: email,
+    subject,
+    text,
+    html,
+    meta: { type: 'ANNOUNCEMENT', eventTitle, announcementTitle }
+  });
+};
