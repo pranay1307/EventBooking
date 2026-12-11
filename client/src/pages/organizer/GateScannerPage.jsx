@@ -1,6 +1,6 @@
 ﻿import React, { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Html5QrcodeScanner } from 'html5-qrcode';
+import { Html5QrcodeScanner, Html5Qrcode } from 'html5-qrcode';
 import {
   QrCode,
   ArrowLeft,
@@ -8,8 +8,8 @@ import {
   AlertTriangle,
   XCircle,
   Camera,
-  Search,
-  UserCheck
+  UserCheck,
+  Upload
 } from 'lucide-react';
 import api from '../../services/api.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -23,8 +23,8 @@ export const GateScannerPage = () => {
   const [scannerError, setScannerError] = useState('');
   const [manualRoll, setManualRoll] = useState('');
   const [manualSubmitting, setManualSubmitting] = useState(false);
-
-  const scannerRef = useRef(null);
+  const [fileDecoding, setFileDecoding] = useState(false);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     const fetchEvent = async () => {
@@ -99,6 +99,44 @@ export const GateScannerPage = () => {
     }
   };
 
+  const handleQrFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setFileDecoding(true);
+    setScannerError('');
+    setScanResult(null);
+
+    const html5Qr = new Html5Qrcode('qr-file-decoder');
+    try {
+      const decodedText = await html5Qr.scanFile(file, false);
+      try {
+        const parsedPayload = JSON.parse(decodedText);
+        await handleVerification(parsedPayload);
+      } catch {
+        setScanResult({
+          status: 'INVALID',
+          message: 'QR code decoded, but it is not a valid EventNest JSON pass.'
+        });
+      }
+    } catch {
+      setScanResult({
+        status: 'INVALID',
+        message: 'Unable to detect a readable QR code in this image. Please upload a clear, uncropped PNG/JPEG ticket pass.'
+      });
+    } finally {
+      try {
+        html5Qr.clear();
+      } catch {
+        // Ignore cleanup errors
+      }
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      setFileDecoding(false);
+    }
+  };
+
   const handleManualCheckIn = async (e) => {
     e.preventDefault();
     if (!manualRoll) return;
@@ -151,23 +189,46 @@ export const GateScannerPage = () => {
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
         {/* Left: Viewfinder & Camera */}
         <div className="md:col-span-7 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+          <div className="flex flex-wrap justify-between items-center gap-2 pb-3 border-b border-slate-100">
             <h2 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
               <Camera className="w-4 h-4 text-academic-blue" />
-              <span>Camera Viewfinder</span>
+              <span>Camera &amp; Image Scanner</span>
             </h2>
 
-            <button
-              onClick={() => setScanning(!scanning)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                scanning
-                  ? 'bg-red-50 text-academic-error border border-red-200 hover:bg-red-100'
-                  : 'bg-academic-navy text-white hover:bg-slate-800'
-              }`}
-            >
-              {scanning ? 'Stop Camera' : 'Start Camera Scanner'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleQrFileUpload}
+                className="hidden"
+                id="qr-image-upload-input"
+              />
+              <button
+                type="button"
+                disabled={fileDecoding}
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{fileDecoding ? 'Decoding...' : 'Upload QR Image'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScanning(!scanning)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  scanning
+                    ? 'bg-red-50 text-academic-error border border-red-200 hover:bg-red-100'
+                    : 'bg-academic-navy text-white hover:bg-slate-800'
+                }`}
+              >
+                {scanning ? 'Stop Camera' : 'Start Camera Scanner'}
+              </button>
+            </div>
           </div>
+
+          <div id="qr-file-decoder" className="hidden" />
 
           {scannerError && (
             <div className="p-3 bg-red-50 text-academic-error text-xs rounded-lg border border-red-200">

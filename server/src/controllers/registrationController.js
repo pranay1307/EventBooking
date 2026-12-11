@@ -258,6 +258,10 @@ export const cancelRegistration = catchAsync(async (req, res, next) => {
       const event = await Event.findById(eventId).session(session);
       if (!event) throw new AppError('Event not found.', 404);
 
+      if (event.status !== EVENT_STATUS.APPROVED || (event.endDate && new Date(event.endDate) < new Date())) {
+        throw new AppError('Registrations cannot be cancelled for completed or closed events.', 400);
+      }
+
       if (new Date() > new Date(event.registrationDeadline)) {
         throw new AppError('Registrations cannot be cancelled after the deadline has passed.', 400);
       }
@@ -324,13 +328,23 @@ export const getMyPasses = catchAsync(async (req, res) => {
     submittedFeedbacks.map((f) => [f.eventId.toString(), { rating: f.rating, comment: f.comment, createdAt: f.createdAt }])
   );
   const studentIdentifier = req.user.universityRollNo || req.user.email || 'STAFF';
+  const now = new Date();
 
   const passesWithPayload = registrations.map((r) => {
     const doc = r.toObject();
     if (r.eventId) {
       doc.existingFeedback = feedbackMap.get(r.eventId._id.toString()) || null;
       doc.hasSubmittedFeedback = Boolean(doc.existingFeedback);
-      if (r.status !== REGISTRATION_STATUS.CANCELLED) {
+
+      const eventEnded = r.eventId.endDate && new Date(r.eventId.endDate) < now;
+      const isEventClosed =
+        [EVENT_STATUS.CANCELLED, EVENT_STATUS.COMPLETED].includes(r.eventId.status) || eventEnded;
+      const isExpired = r.status === REGISTRATION_STATUS.REGISTERED && isEventClosed;
+
+      doc.isExpired = isExpired;
+      doc.effectiveStatus = isExpired ? 'EXPIRED' : r.status;
+
+      if (r.status !== REGISTRATION_STATUS.CANCELLED && !isExpired) {
         doc.qrPayload = {
           regId: r._id,
           eventId: r.eventId._id,
@@ -420,6 +434,22 @@ export const exportAttendeeCSV = catchAsync(async (req, res) => {
     .populate('studentId', 'fullName email universityRollNo department year section phoneNumber')
     .sort({ registeredAt: 1 });
 
+  const formatIstTimestamp = (dt) => {
+    if (!dt) return '';
+    return (
+      new Date(dt).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true
+      }) + ' IST'
+    );
+  };
+
   const headers = [
     'Ticket Number',
     'Full Name',
@@ -430,8 +460,8 @@ export const exportAttendeeCSV = catchAsync(async (req, res) => {
     'Section',
     'Phone',
     'Status',
-    'Registered At',
-    'Checked-In At'
+    'Registered At (IST)',
+    'Checked-In At (IST)'
   ];
 
   const rows = roster.map((r) =>
@@ -445,8 +475,8 @@ export const exportAttendeeCSV = catchAsync(async (req, res) => {
       sanitizeCsvCell(r.studentId?.section || 'N/A'),
       sanitizeCsvCell(r.studentId?.phoneNumber || 'N/A'),
       sanitizeCsvCell(r.status),
-      sanitizeCsvCell(r.registeredAt ? new Date(r.registeredAt).toISOString() : ''),
-      sanitizeCsvCell(r.checkedInAt ? new Date(r.checkedInAt).toISOString() : '')
+      sanitizeCsvCell(formatIstTimestamp(r.registeredAt)),
+      sanitizeCsvCell(formatIstTimestamp(r.checkedInAt))
     ].join(',')
   );
 

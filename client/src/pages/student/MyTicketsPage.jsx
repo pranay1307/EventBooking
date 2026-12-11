@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
-import { Ticket, Printer } from 'lucide-react';
+import { QRCodeSVG, QRCodeCanvas } from 'qrcode.react';
+import { Ticket, Printer, Download } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';
@@ -47,6 +47,18 @@ export const MyTicketsPage = () => {
     window.print();
   };
 
+  const handleDownloadQrPng = (passId, ticketNumber) => {
+    const canvas = document.getElementById(`qr-export-${passId}`);
+    if (!canvas) return;
+    const pngUrl = canvas.toDataURL('image/png');
+    const link = document.createElement('a');
+    link.href = pngUrl;
+    link.download = `${ticketNumber || 'eventnest-pass'}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-6">
       {/* Page Title */}
@@ -75,9 +87,11 @@ export const MyTicketsPage = () => {
       ) : passes.length > 0 ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 print:block print:space-y-6">
           {passes.map((pass) => {
-            const isRegistered = pass.status === 'REGISTERED';
-            const isAttended = pass.status === 'ATTENDED';
-            const isCancelled = pass.status === 'CANCELLED';
+            const effStatus = pass.effectiveStatus || pass.status;
+            const isRegistered = effStatus === 'REGISTERED';
+            const isAttended = effStatus === 'ATTENDED';
+            const isCancelled = effStatus === 'CANCELLED';
+            const isExpired = effStatus === 'EXPIRED' || Boolean(pass.isExpired);
 
             return (
               <div
@@ -99,6 +113,8 @@ export const MyTicketsPage = () => {
                       <Badge variant="success">Attended</Badge>
                     ) : isCancelled ? (
                       <Badge variant="danger">Cancelled</Badge>
+                    ) : isExpired ? (
+                      <Badge variant="default">Expired</Badge>
                     ) : (
                       <Badge variant="warning">Valid Pass</Badge>
                     )}
@@ -109,23 +125,48 @@ export const MyTicketsPage = () => {
                 <div className="p-5 flex flex-col sm:flex-row items-center sm:items-start gap-5">
                   {/* QR Code Container with guaranteed quiet zone and aspect ratio */}
                   <div className="flex-shrink-0 flex flex-col items-center justify-center p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    {pass.qrPayload && !isCancelled ? (
-                      <div className="bg-white p-1.5 rounded-lg border border-slate-100 shadow-2xs">
-                        <QRCodeSVG
-                          value={JSON.stringify(pass.qrPayload)}
-                          size={128}
-                          level="M"
-                          includeMargin={true}
-                        />
-                      </div>
+                    {pass.qrPayload && !isCancelled && !isExpired ? (
+                      <>
+                        <div className="bg-white p-2 rounded-lg border border-slate-100 shadow-2xs">
+                          <QRCodeSVG
+                            value={JSON.stringify(pass.qrPayload)}
+                            size={148}
+                            level="M"
+                            bgColor="#FFFFFF"
+                            fgColor="#000000"
+                            includeMargin={true}
+                          />
+                        </div>
+                        <div className="hidden">
+                          <QRCodeCanvas
+                            id={`qr-export-${pass._id}`}
+                            value={JSON.stringify(pass.qrPayload)}
+                            size={512}
+                            level="M"
+                            bgColor="#FFFFFF"
+                            fgColor="#000000"
+                            includeMargin={true}
+                          />
+                        </div>
+                      </>
                     ) : (
-                      <div className="w-[128px] h-[128px] flex items-center justify-center text-slate-400 text-xs text-center font-semibold bg-slate-100 rounded-lg">
-                        Pass Invalidated
+                      <div className="w-[148px] h-[148px] flex items-center justify-center text-slate-400 text-xs text-center font-semibold bg-slate-100 rounded-lg px-2">
+                        {isExpired ? 'Pass Expired (Event Ended)' : 'Pass Invalidated'}
                       </div>
                     )}
                     <span className="text-[11px] font-mono font-bold text-slate-700 mt-2 block break-all text-center tracking-wide">
                       {pass.ticketNumber}
                     </span>
+                    {pass.qrPayload && !isCancelled && !isExpired && (
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadQrPng(pass._id, pass.ticketNumber)}
+                        className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-academic-blue hover:underline print:hidden"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Download QR PNG</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Metadata Info */}

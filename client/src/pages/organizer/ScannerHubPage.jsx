@@ -18,24 +18,29 @@ export const ScannerHubPage = () => {
         const { data } = await api.get('/events?upcoming=true&limit=50');
         const allUpcoming = data.data || [];
 
-        if (user?.role === 'Admin' || user?.role === 'Organizer') {
+        if (user?.role === 'Admin') {
           setEvents(allUpcoming);
           return;
         }
 
-        const assignedIds = new Set((capabilities?.eventAssignments || []).map((a) => a.eventId));
-        const membershipClubAll = new Set();
+        const assignedIds = new Set((capabilities?.eventAssignments || []).map((a) => String(a.eventId)));
+        const membershipClubAll = new Set(capabilities?.headedClubIds || []);
         (capabilities?.clubMemberships || []).forEach((m) => {
           if (Array.isArray(m.assignedEvents) && m.assignedEvents.length > 0) {
-            m.assignedEvents.forEach((id) => assignedIds.add(id));
-          } else {
-            membershipClubAll.add(m.clubId);
+            m.assignedEvents.forEach((id) => assignedIds.add(String(id)));
+          } else if (m.role === 'ORGANIZER' || m.role === 'CLUB_HEAD') {
+            membershipClubAll.add(String(m.clubId));
           }
         });
 
         const authorized = allUpcoming.filter((evt) => {
           const cid = evt.clubRef?._id || evt.clubRef;
-          return assignedIds.has(evt._id) || (cid && membershipClubAll.has(cid));
+          const orgId = evt.organizerRef?._id || evt.organizerRef;
+          return (
+            String(orgId) === String(user?._id) ||
+            assignedIds.has(String(evt._id)) ||
+            (cid && membershipClubAll.has(String(cid)))
+          );
         });
 
         setEvents(authorized);
