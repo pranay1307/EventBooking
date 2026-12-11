@@ -21,7 +21,7 @@ const auditLogSchema = new mongoose.Schema(
     },
     category: {
       type: String,
-      enum: ['CLUB', 'INVITATION', 'MEMBERSHIP', 'EVENT_TEAM', 'ACCOUNT', 'MEDIA', 'CONFIG'],
+      enum: ['CLUB', 'INVITATION', 'MEMBERSHIP', 'EVENT', 'EVENT_TEAM', 'ACCOUNT', 'MEDIA', 'CONFIG'],
       required: true
     },
     action: {

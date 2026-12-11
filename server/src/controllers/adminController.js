@@ -726,7 +726,7 @@ export const reviewAmendment = catchAsync(async (req, res, next) => {
             {
               eventId: event._id,
               adminId: req.user._id,
-              decision: 'REJECTED',
+              action: 'REJECTED',
               remarks: `[Amendment Rejected] ${String(remarks).trim()}`
             }
           ],
@@ -817,7 +817,7 @@ export const reviewAmendment = catchAsync(async (req, res, next) => {
           {
             eventId: event._id,
             adminId: req.user._id,
-            decision: 'APPROVED',
+            action: 'APPROVED',
             remarks: remarks ? `[Amendment Approved] ${String(remarks).trim()}` : '[Amendment Approved]'
           }
         ],

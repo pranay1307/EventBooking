@@ -221,7 +221,18 @@ describe('API Integration: Atomic Recovery, Notifications, Completed Feedback, D
     assert.equal(reactivateS2.status, 200);
     assert.equal(reactivateS2.data.data.emailDeliveryStatus, 'SENT');
 
-    const logsCount = await EmailDeliveryLog.countDocuments({ recipientUserId: student2._id, status: 'SENT' });
+    const logsCount = await EmailDeliveryLog.countDocuments({
+      recipientUserId: student2._id,
+      emailType: { $in: ['ACCOUNT_SUSPENDED', 'ACCOUNT_REACTIVATED'] },
+      status: 'SENT'
+    });
     assert.equal(logsCount, 2);
+
+    const announcementLogsCount = await EmailDeliveryLog.countDocuments({
+      recipientUserId: student2._id,
+      emailType: 'ANNOUNCEMENT',
+      status: 'SENT'
+    });
+    assert.equal(announcementLogsCount, 1);
   });
 });

@@ -1,0 +1,34 @@
+name: EventNest CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install workspace dependencies
+        run: npm ci
+      - name: Lint frontend
+        run: npm --prefix client run lint
+      - name: Run backend unit tests
+        run: npm --prefix server run test:unit
+      - name: Build frontend production bundle
+        run: npm --prefix client run build
+      - name: Run backend integration tests (isolated DB)
+        if: ${{ secrets.MONGO_TEST_URI != '' }}
+        env:
+          MONGO_URI: ${{ secrets.MONGO_TEST_URI }}
+          JWT_ACCESS_SECRET: ${{ secrets.JWT_ACCESS_SECRET }}
+          QR_SIGNING_SECRET: ${{ secrets.QR_SIGNING_SECRET }}
+          OTP_SECRET: ${{ secrets.OTP_SECRET }}
+          EMAIL_MODE: test
+        run: npm --prefix server run test:integration

@@ -32,7 +32,7 @@ export const verifyToken = catchAsync(async (req, res, next) => {
       expiresAt: { $gt: new Date() }
     }),
     User.findById(decoded.id).select(
-      'role isActive isEmailVerified fullName email department universityRollNo year section phoneNumber avatarUrl'
+      'role isActive isEmailVerified fullName email course department universityRollNo year section phoneNumber avatarUrl'
     )
   ]);
 
