@@ -9,6 +9,8 @@ export const StudentDashboard = () => {
   const [passes, setPasses] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [pendingInvites, setPendingInvites] = useState([]);
+  const [myClubs, setMyClubs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -16,13 +18,17 @@ export const StudentDashboard = () => {
     setLoading(true);
     setError('');
     try {
-      const [passesRes, notifRes] = await Promise.all([
+      const [passesRes, notifRes, invitesRes, clubsRes] = await Promise.all([
         api.get('/registrations/my-passes'),
-        api.get('/notifications')
+        api.get('/notifications'),
+        api.get('/invitations/my').catch(() => ({ data: { data: [] } })),
+        api.get('/clubs/my').catch(() => ({ data: { data: [] } }))
       ]);
       setPasses(passesRes.data?.data || []);
       setNotifications(notifRes.data?.data?.notifications || []);
       setUnreadCount(notifRes.data?.data?.unreadCount || 0);
+      setPendingInvites(invitesRes.data?.data || []);
+      setMyClubs(clubsRes.data?.data || []);
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to load dashboard records.');
     } finally {
@@ -74,6 +80,28 @@ export const StudentDashboard = () => {
             className="px-3 py-1.5 rounded-lg bg-academic-navy text-white font-semibold hover:bg-slate-800 flex-shrink-0"
           >
             Complete Profile &rarr;
+          </Link>
+        </div>
+      )}
+
+      {/* Pending Team Invitations Banner (QA-020) */}
+      {pendingInvites.length > 0 && (
+        <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-indigo-950">
+          <div className="flex items-center space-x-2.5">
+            <BellRing className="w-5 h-5 text-indigo-600 flex-shrink-0" />
+            <span>
+              <strong>
+                You have {pendingInvites.length} pending organizing team{' '}
+                {pendingInvites.length === 1 ? 'invitation' : 'invitations'}:
+              </strong>{' '}
+              {pendingInvites.map((inv) => `${inv.clubId?.name || 'Organization'} (${inv.role.replace('_', ' ')})`).join(', ')}.
+            </span>
+          </div>
+          <Link
+            to="/student/profile"
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 flex-shrink-0"
+          >
+            Review & Respond &rarr;
           </Link>
         </div>
       )}

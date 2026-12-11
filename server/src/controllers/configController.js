@@ -16,6 +16,7 @@ export const getPublicConfig = catchAsync(async (req, res) => {
       allowedEmailDomains: campusConfig.allowedEmailDomains,
       departments: campusConfig.departments,
       courses: campusConfig.courses || ['B.Tech', 'M.Tech', 'MCA', 'MBA', 'B.Pharm'],
+      academicStructure: campusConfig.academicStructure || [],
       academicYears: campusConfig.academicYears,
       sections: campusConfig.sections,
       eventCategories: campusConfig.eventCategories,
@@ -36,6 +37,7 @@ export const updateCampusConfig = catchAsync(async (req, res, next) => {
     allowedEmailDomains,
     departments,
     courses,
+    academicStructure,
     academicYears,
     sections,
     eventCategories,
@@ -65,6 +67,17 @@ export const updateCampusConfig = catchAsync(async (req, res, next) => {
   }
   if (Array.isArray(courses) && courses.length > 0) {
     campusConfig.courses = [...new Set(courses.map((c) => String(c).trim()).filter(Boolean))];
+  }
+  if (Array.isArray(academicStructure)) {
+    const normalizedStructure = academicStructure
+      .filter((item) => item && String(item.course || '').trim())
+      .map((item) => ({
+        course: String(item.course).trim(),
+        departments: [...new Set((item.departments || []).map((d) => String(d).trim()).filter(Boolean))],
+        academicYears: [...new Set((item.academicYears || []).map(Number).filter((y) => Number.isInteger(y) && y > 0 && y <= 10))].sort((a, b) => a - b),
+        sections: [...new Set((item.sections || []).map((s) => String(s).trim().toUpperCase()).filter(Boolean))]
+      }));
+    campusConfig.academicStructure = normalizedStructure;
   }
   if (Array.isArray(academicYears) && academicYears.length > 0) {
     const validYears = [...new Set(academicYears.map((y) => Number(y)).filter((y) => Number.isInteger(y) && y > 0 && y <= 10))].sort((a, b) => a - b);

@@ -458,3 +458,59 @@ export const sendAccountReactivationEmail = async ({ email, fullName, campusName
 
   return dispatchMail({ to: email, subject, text, html, meta: { type: 'ACCOUNT_REACTIVATED' } });
 };
+
+/**
+ * QA-019: Club Head Appointment Email — sent when Admin appoints a user as Club Head.
+ */
+export const dispatchClubHeadAppointmentEmail = async ({
+  email,
+  fullName,
+  clubName,
+  appointerName,
+  campusName
+}) => {
+  const firstName = fullName ? fullName.split(' ')[0] : 'Campus Member';
+  const institution = campusName || config.campus.name;
+  const appointer = appointerName || 'Campus Administration';
+  const dashboardUrl = `${config.clientUrl}/club-head/dashboard`;
+
+  const subject = `Appointed as Club Head: ${clubName} — ${institution} EventNest`;
+  const text = `Dear ${firstName}, you have been appointed by ${appointer} as a Club Head for ${clubName} on ${institution} EventNest. Access your Club Head workspace at ${dashboardUrl}.`;
+
+  const html = `
+    <div style="font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; overflow: hidden;">
+      <div style="background: #142B4A; padding: 28px 32px;">
+        <span style="color: #FFFFFF; font-size: 20px; font-weight: 700; letter-spacing: -0.3px;">EventNest</span>
+        <span style="color: #94A3B8; font-size: 14px; margin-left: 8px;">${institution}</span>
+      </div>
+      <div style="padding: 32px;">
+        <div style="display: inline-block; background: #EEF2FF; border: 1px solid #C7D2FE; color: #3730A3; padding: 6px 14px; border-radius: 6px; font-size: 12px; font-weight: 600; margin-bottom: 20px;">
+          Club Leadership Appointment
+        </div>
+        <h2 style="margin: 0 0 8px; color: #0F172A; font-size: 20px; font-weight: 700;">Congratulations, ${firstName}!</h2>
+        <p style="margin: 0 0 20px; color: #475569; font-size: 15px; line-height: 1.6;">
+          <strong>${appointer}</strong> has appointed you as a <strong>Club Head</strong> for <strong>${clubName}</strong>. Your student portal capabilities remain active alongside your new club management workspace.
+        </p>
+        <a href="${dashboardUrl}" style="display: inline-block; background: #142B4A; color: #FFFFFF; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-size: 14px; font-weight: 600; margin-bottom: 20px;">
+          Open Club Head Dashboard
+        </a>
+        <p style="margin: 0; color: #64748B; font-size: 12px; line-height: 1.5;">
+          If the button does not work, copy and paste this URL into your browser:<br />
+          <a href="${dashboardUrl}" style="color: #4F46E5;">${dashboardUrl}</a>
+        </p>
+      </div>
+      <div style="padding: 20px 32px; background: #F8FAFC; border-top: 1px solid #E2E8F0;">
+        <p style="margin: 0; color: #94A3B8; font-size: 12px; text-align: center;">
+          © ${new Date().getFullYear()} ${institution} · EventNest Campus Event Management Portal
+        </p>
+      </div>
+    </div>`;
+
+  return dispatchMail({
+    to: email,
+    subject,
+    text,
+    html,
+    meta: { type: 'CLUB_HEAD_APPOINTMENT', clubName }
+  });
+};

@@ -42,20 +42,37 @@ export const OrganizerDashboard = () => {
 
   const totalRegistered = events.reduce((sum, e) => sum + (e.registeredCount || 0), 0);
 
+  const primaryMembership = user?.capabilities?.clubMemberships?.[0] || null;
+  const effectiveRoleLabel = primaryMembership
+    ? `${primaryMembership.role.replace('_', ' ')}${primaryMembership.designation ? ` · ${primaryMembership.designation}` : ''}`
+    : user?.role === 'Admin'
+    ? 'Campus Administrator'
+    : 'Event Organizer';
+
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-8">
       {/* Welcome Header */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <span className="text-xs font-bold text-academic-blue uppercase tracking-wider block mb-1">
-            Club Lead & Faculty In-Charge Hub
-          </span>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-            Organizer Portal — {user?.fullName}
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Department of {user?.department} • Propose campus events, manage rosters, and scan venue passes.
-          </p>
+        <div className="flex items-start gap-3.5 min-w-0">
+          {primaryMembership?.clubLogoUrl && (
+            <img
+              src={primaryMembership.clubLogoUrl}
+              alt={primaryMembership.clubName || 'Organization logo'}
+              className="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-slate-50 flex-shrink-0"
+            />
+          )}
+          <div className="min-w-0">
+            <span className="text-xs font-bold text-academic-blue uppercase tracking-wider block mb-1">
+              {primaryMembership?.clubName ? `${primaryMembership.clubName} · ` : ''}
+              {effectiveRoleLabel}
+            </span>
+            <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+              Organizer Workspace — {user?.fullName}
+            </h1>
+            <p className="text-xs text-slate-500 mt-1">
+              {user?.department ? `Department of ${user.department} · ` : ''}Propose campus events, manage rosters, and scan venue passes.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2.5">

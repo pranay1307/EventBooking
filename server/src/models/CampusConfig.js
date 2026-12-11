@@ -36,6 +36,18 @@ const campusConfigSchema = new mongoose.Schema(
       type: [String],
       default: () => ['B.Tech', 'M.Tech', 'MCA', 'MBA', 'B.Pharm']
     },
+    academicStructure: {
+      type: [
+        {
+          _id: false,
+          course: { type: String, required: true, trim: true },
+          departments: { type: [String], default: [] },
+          academicYears: { type: [Number], default: [1, 2, 3, 4] },
+          sections: { type: [String], default: ['A', 'B', 'C', 'D'] }
+        }
+      ],
+      default: () => []
+    },
     academicYears: {
       type: [Number],
       default: () => [...ACADEMIC_YEARS]

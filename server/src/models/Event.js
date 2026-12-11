@@ -131,6 +131,11 @@ const eventSchema = new mongoose.Schema(
       type: String,
       default: 'Open to all students'
     },
+    eligibilityCriteria: {
+      allowedCourses: { type: [String], default: [] },
+      allowedDepartments: { type: [String], default: [] },
+      allowedYears: { type: [Number], default: [] }
+    },
     facultyCoordinatorName: {
       type: String,
       trim: true,

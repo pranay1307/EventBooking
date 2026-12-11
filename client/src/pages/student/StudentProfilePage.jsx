@@ -169,14 +169,16 @@ export const StudentProfilePage = () => {
                 className="p-3.5 bg-white rounded-xl border border-blue-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 shadow-2xs"
               >
                 <div>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-xs text-slate-900">{inv.clubId?.name}</span>
                     <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-blue-100 text-blue-900">
-                      {inv.designation || inv.role}
+                      {inv.role?.replace('_', ' ')}{inv.designation ? ` · ${inv.designation}` : ''}
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    Invited by {inv.invitedBy?.fullName} • Expires in 48 hours
+                    Invited by {inv.invitedBy?.fullName} • Invite expires{' '}
+                    {inv.expiresAt ? new Date(inv.expiresAt).toLocaleDateString('en-IN') : 'in 48 hours'}
+                    {inv.membershipExpiresAt && ` • Membership valid until ${new Date(inv.membershipExpiresAt).toLocaleDateString('en-IN')}`}
                   </div>
                 </div>
 
@@ -195,6 +197,49 @@ export const StudentProfilePage = () => {
                   >
                     Accept &amp; Join
                   </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Active Club & Organizing Team Memberships (QA-017) */}
+      {(user?.capabilities?.clubMemberships?.length || 0) > 0 && (
+        <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900">
+              My Clubs &amp; Organizing Roles ({user.capabilities.clubMemberships.length})
+            </h2>
+            <span className="text-[11px] text-slate-500">Student capabilities remain active</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {user.capabilities.clubMemberships.map((m) => (
+              <div
+                key={`${m.clubId}-${m.role}`}
+                className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center gap-3"
+              >
+                {m.clubLogoUrl ? (
+                  <img
+                    src={m.clubLogoUrl}
+                    alt={m.clubName}
+                    className="w-9 h-9 rounded-lg object-cover border border-slate-200 bg-white flex-shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-lg bg-academic-navy text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
+                    {m.clubName?.charAt(0)?.toUpperCase() || 'C'}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-xs text-slate-900 truncate">{m.clubName}</div>
+                  <div className="text-[11px] text-slate-600 truncate">
+                    {m.role?.replace('_', ' ')}{m.designation ? ` · ${m.designation}` : ''}
+                  </div>
+                  {m.expiresAt && (
+                    <div className="text-[10px] text-amber-800 mt-0.5">
+                      Valid until {new Date(m.expiresAt).toLocaleDateString('en-IN')}
+                    </div>
+                  )}
                 </div>
               </div>
             ))}

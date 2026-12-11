@@ -4,6 +4,8 @@ import { User } from '../models/User.js';
 import { Event } from '../models/Event.js';
 import { Notification } from '../models/Notification.js';
 import { recordAuditLog } from '../models/AuditLog.js';
+import { EmailDeliveryLog } from '../models/EmailDeliveryLog.js';
+import { dispatchClubHeadAppointmentEmail } from '../services/emailService.js';
 import {
   isClubActiveAndUnexpired,
   isMembershipActiveAndUnexpired,
@@ -366,6 +368,35 @@ export const appointClubHead = catchAsync(async (req, res, next) => {
     scope: `CLUB:${club._id}`,
     metadata: { clubName: club.name, appointeeEmail: userToAppoint.email }
   });
+
+  // QA-019: Tracked Club Head appointment email notification
+  try {
+    await dispatchClubHeadAppointmentEmail({
+      email: userToAppoint.email,
+      fullName: userToAppoint.fullName,
+      clubName: club.name,
+      appointerName: req.user.fullName
+    });
+    await EmailDeliveryLog.create({
+      recipientEmail: userToAppoint.email,
+      recipientUserId: userToAppoint._id,
+      emailType: 'CLUB_HEAD_APPOINTMENT',
+      status: 'SENT',
+      attempts: 1,
+      lastAttemptAt: new Date(),
+      deliveredAt: new Date()
+    });
+  } catch (mailErr) {
+    await EmailDeliveryLog.create({
+      recipientEmail: userToAppoint.email,
+      recipientUserId: userToAppoint._id,
+      emailType: 'CLUB_HEAD_APPOINTMENT',
+      status: 'FAILED',
+      attempts: 1,
+      lastAttemptAt: new Date(),
+      errorMessage: mailErr?.message || 'Email delivery failed'
+    });
+  }
 
   const populated = await Club.findById(club._id).populate('heads', 'fullName email department');
 

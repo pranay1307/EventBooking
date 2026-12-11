@@ -14,7 +14,14 @@ const emailDeliveryLogSchema = new mongoose.Schema(
     },
     emailType: {
       type: String,
-      enum: ['ACCOUNT_SUSPENDED', 'ACCOUNT_REACTIVATED', 'TEAM_INVITATION', 'PASSWORD_RESET_SUCCESS'],
+      enum: [
+        'ACCOUNT_SUSPENDED',
+        'ACCOUNT_REACTIVATED',
+        'TEAM_INVITATION',
+        'CLUB_HEAD_APPOINTMENT',
+        'ANNOUNCEMENT',
+        'PASSWORD_RESET_SUCCESS'
+      ],
       required: true
     },
     dedupeKey: {

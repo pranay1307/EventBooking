@@ -128,6 +128,11 @@ const userSchema = new mongoose.Schema(
         message: 'University roll number must be 6-20 alphanumeric characters'
       }
     },
+    course: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     department: {
       type: String,
       required: [true, 'Department is required'],

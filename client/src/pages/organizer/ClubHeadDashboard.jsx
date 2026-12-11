@@ -13,6 +13,7 @@ import {
   Sliders
 } from 'lucide-react';
 import api from '../../services/api.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { Badge } from '../../components/common/Badge.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
@@ -20,6 +21,8 @@ import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { ImageUpload } from '../../components/common/ImageUpload.jsx';
 
 export const ClubHeadDashboard = () => {
+  const { user } = useAuth();
+  const clubStorageKey = user?._id ? `eventnest_selected_club_${user._id}` : null;
   const [myClubs, setMyClubs] = useState([]);
   const [selectedClub, setSelectedClub] = useState(null);
   const [members, setMembers] = useState([]);
@@ -59,17 +62,26 @@ export const ClubHeadDashboard = () => {
       const clubList = (data.data || []).filter((item) => item.role === 'CLUB_HEAD');
       setMyClubs(clubList);
       if (clubList.length > 0) {
+        const storedId = clubStorageKey ? localStorage.getItem(clubStorageKey) : null;
         setSelectedClub((prev) => {
-          const match = prev ? clubList.find((c) => c.club._id === prev._id) : null;
-          return match ? match.club : clubList[0].club;
+          const preferredId = prev?._id || storedId;
+          const match = preferredId ? clubList.find((c) => c.club._id === preferredId) : null;
+          const nextClub = match ? match.club : clubList[0].club;
+          if (clubStorageKey && nextClub?._id) {
+            localStorage.setItem(clubStorageKey, nextClub._id);
+          }
+          return nextClub;
         });
+      } else {
+        setSelectedClub(null);
+        if (clubStorageKey) localStorage.removeItem(clubStorageKey);
       }
     } catch (err) {
       setStatusBanner({ type: 'error', text: err.response?.data?.message || 'Failed to load club assignments.' });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [clubStorageKey]);
 
   useEffect(() => {
     fetchMyClubs();
@@ -100,6 +112,22 @@ export const ClubHeadDashboard = () => {
   const handleSendInvite = async (e) => {
     e.preventDefault();
     if (!inviteEmail || inviteLoading) return;
+    if (['TEMP_ORGANIZER', 'VOLUNTEER'].includes(inviteRole)) {
+      if (inviteEventIds.length === 0) {
+        setInviteMessage({
+          type: 'error',
+          text: `${inviteRole === 'VOLUNTEER' ? 'Attendance Volunteer' : 'Temporary Event Organizer'} invitations require at least one assigned event.`
+        });
+        return;
+      }
+      if (!inviteExpiry || new Date(inviteExpiry) <= new Date()) {
+        setInviteMessage({
+          type: 'error',
+          text: 'Please provide a valid future membership expiration date.'
+        });
+        return;
+      }
+    }
 
     setInviteLoading(true);
     setInviteMessage({ type: '', text: '' });
@@ -267,7 +295,10 @@ export const ClubHeadDashboard = () => {
               value={selectedClub?._id}
               onChange={(e) => {
                 const found = myClubs.find((c) => c.club._id === e.target.value);
-                if (found) setSelectedClub(found.club);
+                if (found) {
+                  setSelectedClub(found.club);
+                  if (clubStorageKey) localStorage.setItem(clubStorageKey, found.club._id);
+                }
               }}
               className="text-xs font-semibold p-2 rounded-lg border border-slate-300 bg-white text-slate-800"
             >

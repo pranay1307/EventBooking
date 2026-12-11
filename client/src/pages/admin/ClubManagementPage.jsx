@@ -271,16 +271,31 @@ export const ClubManagementPage = () => {
                 }`}
               >
                 <div>
-                  <div className="flex justify-between items-start gap-2 mb-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-academic-blue border border-blue-200">
-                      {club.organizationType.replace('_', ' ')}
-                    </span>
+                  <div className="flex justify-between items-start gap-2 mb-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {club.logoUrl ? (
+                        <img
+                          src={club.logoUrl}
+                          alt={`${club.name} logo`}
+                          className="w-10 h-10 rounded-xl object-cover border border-slate-200 bg-slate-50 flex-shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-xl bg-academic-navy text-white flex items-center justify-center font-bold text-sm flex-shrink-0">
+                          {club.name?.charAt(0)?.toUpperCase() || 'C'}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-academic-blue border border-blue-200 inline-block">
+                          {club.organizationType.replace('_', ' ')}
+                        </span>
+                      </div>
+                    </div>
                     <Badge variant={club.status === 'ACTIVE' ? 'success' : 'danger'}>
                       {club.status}
                     </Badge>
                   </div>
 
-                  <h2 className="text-base font-bold text-slate-900 tracking-tight">{club.name}</h2>
+                  <h2 className="text-base font-bold text-slate-900 tracking-tight truncate">{club.name}</h2>
                   <p className="text-xs text-slate-500 line-clamp-2 mt-1 leading-relaxed">
                     {club.description}
                   </p>

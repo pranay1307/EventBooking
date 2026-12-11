@@ -107,6 +107,35 @@ export const registerForEvent = catchAsync(async (req, res, next) => {
         throw new AppError('Registration deadline has passed for this event.', 400);
       }
 
+      // QA-015: Enforce structured event eligibility criteria on the server when configured
+      const criteria = event.eligibilityCriteria;
+      if (criteria && req.user.role !== ROLES.ADMIN) {
+        if (Array.isArray(criteria.allowedCourses) && criteria.allowedCourses.length > 0) {
+          if (!req.user.course || !criteria.allowedCourses.includes(req.user.course)) {
+            throw new AppError(
+              `This event is restricted to students in: ${criteria.allowedCourses.join(', ')}.`,
+              403
+            );
+          }
+        }
+        if (Array.isArray(criteria.allowedDepartments) && criteria.allowedDepartments.length > 0) {
+          if (!req.user.department || !criteria.allowedDepartments.includes(req.user.department)) {
+            throw new AppError(
+              `This event is restricted to departments: ${criteria.allowedDepartments.join(', ')}.`,
+              403
+            );
+          }
+        }
+        if (Array.isArray(criteria.allowedYears) && criteria.allowedYears.length > 0) {
+          if (!req.user.year || !criteria.allowedYears.includes(Number(req.user.year))) {
+            throw new AppError(
+              `This event is restricted to academic year(s): ${criteria.allowedYears.join(', ')}.`,
+              403
+            );
+          }
+        }
+      }
+
       if (event.registeredCount >= event.maxCapacity) {
         throw new AppError('Event has reached maximum seat capacity.', 400);
       }

@@ -78,6 +78,7 @@ const formatUserResponse = (user, capabilities = null) => ({
   role: user.role,
   department: user.department,
   universityRollNo: user.universityRollNo || '',
+  course: user.course || '',
   year: user.year || null,
   section: user.section || '',
   phoneNumber: user.phoneNumber || '',
@@ -96,6 +97,7 @@ export const register = catchAsync(async (req, res, next) => {
   const fullName = typeof rawBody.fullName === 'string' ? rawBody.fullName.trim() : '';
   const email = typeof rawBody.email === 'string' ? rawBody.email.trim().toLowerCase() : '';
   const universityRollNo = typeof rawBody.universityRollNo === 'string' ? rawBody.universityRollNo.trim().toUpperCase() : '';
+  const course = typeof rawBody.course === 'string' ? rawBody.course.trim() : '';
   const department = typeof rawBody.department === 'string' ? rawBody.department.trim() : '';
   const rawYear = rawBody.year !== undefined ? rawBody.year : rawBody.academicYear;
   const year = rawYear === '' || rawYear === null || rawYear === undefined ? NaN : Number(rawYear);
@@ -132,16 +134,45 @@ export const register = catchAsync(async (req, res, next) => {
     });
   }
 
-  if (!department || !campusConfig.departments.includes(department) || department === 'Administration') {
-    errors.push({ field: 'department', message: 'Please select a valid academic department.' });
+  if (course && Array.isArray(campusConfig.courses) && campusConfig.courses.length > 0) {
+    if (!campusConfig.courses.includes(course)) {
+      errors.push({ field: 'course', message: 'Please select a valid academic program/course.' });
+    }
   }
 
-  if (Number.isNaN(year) || !Number.isInteger(year) || !campusConfig.academicYears.includes(year)) {
-    errors.push({ field: 'year', message: 'Please select a valid academic year.' });
+  const courseRule =
+    course && Array.isArray(campusConfig.academicStructure)
+      ? campusConfig.academicStructure.find((r) => r.course === course)
+      : null;
+
+  const allowedDeptsForCourse =
+    courseRule && courseRule.departments?.length > 0 ? courseRule.departments : campusConfig.departments;
+  const allowedYearsForCourse =
+    courseRule && courseRule.academicYears?.length > 0 ? courseRule.academicYears : campusConfig.academicYears;
+  const allowedSectionsForCourse =
+    courseRule && courseRule.sections?.length > 0 ? courseRule.sections : campusConfig.sections;
+
+  if (!department || !allowedDeptsForCourse.includes(department) || department === 'Administration') {
+    errors.push({
+      field: 'department',
+      message: courseRule
+        ? `Please select a valid department for ${course}.`
+        : 'Please select a valid academic department.'
+    });
   }
 
-  if (!section || !campusConfig.sections.includes(section)) {
-    errors.push({ field: 'section', message: 'Please select a valid section.' });
+  if (Number.isNaN(year) || !Number.isInteger(year) || !allowedYearsForCourse.includes(year)) {
+    errors.push({
+      field: 'year',
+      message: courseRule ? `Please select a valid academic year for ${course}.` : 'Please select a valid academic year.'
+    });
+  }
+
+  if (!section || !allowedSectionsForCourse.includes(section)) {
+    errors.push({
+      field: 'section',
+      message: courseRule ? `Please select a valid section for ${course}.` : 'Please select a valid section.'
+    });
   }
 
   if (!phoneNumber || !PHONE_REGEX.test(phoneNumber)) {
@@ -192,6 +223,7 @@ export const register = catchAsync(async (req, res, next) => {
     password,
     role: ROLES.STUDENT, // Strictly forced to Student (Anti-Privilege Escalation)
     universityRollNo,
+    course,
     department,
     year,
     section,

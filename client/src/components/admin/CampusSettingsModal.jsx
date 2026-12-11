@@ -84,6 +84,21 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
     setSuccessMsg('');
 
     try {
+      const mergePending = (arr, pendingVal, uppercase = false) => {
+        const clean = uppercase ? pendingVal.trim().toUpperCase() : pendingVal.trim();
+        if (clean && !arr.includes(clean)) return [...arr, clean];
+        return arr;
+      };
+
+      const finalDepartments = mergePending(form.departments, newDept);
+      const finalCourses = mergePending(form.courses, newCourse);
+      const finalSections = mergePending(
+        form.sections.map((s) => s.trim().toUpperCase()).filter(Boolean),
+        newSection,
+        true
+      );
+      const finalCategories = mergePending(form.eventCategories, newCategory);
+
       const allowedDomains = form.allowedEmailDomains
         .split(',')
         .map((d) => d.trim().toLowerCase())
@@ -95,11 +110,11 @@ export const CampusSettingsModal = ({ isOpen, onClose, campusConfig, onConfigUpd
         locationLabel: form.locationLabel.trim(),
         allowedEmailDomains: allowedDomains,
         ticketPrefix: form.ticketPrefix.trim().toUpperCase(),
-        departments: form.departments.filter(Boolean),
-        courses: form.courses.filter(Boolean),
+        departments: finalDepartments.filter(Boolean),
+        courses: finalCourses.filter(Boolean),
         academicYears: form.academicYears.map(Number).filter((y) => !Number.isNaN(y) && y > 0),
-        sections: form.sections.map((s) => s.trim().toUpperCase()).filter(Boolean),
-        eventCategories: form.eventCategories.filter(Boolean),
+        sections: finalSections,
+        eventCategories: finalCategories.filter(Boolean),
         eligibilityRules: form.eligibilityRules.trim(),
         checkInSettings: {
           openMinutesBefore: Number(form.openMinutesBefore) || 60,

@@ -26,6 +26,7 @@ export const UserManagementPage = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
+  const [effectiveRoleFilter, setEffectiveRoleFilter] = useState('ALL');
   const [departmentFilter, setDepartmentFilter] = useState('ALL');
   const [pagination, setPagination] = useState({ currentPage: 1, totalPages: 1, totalItems: 0 });
 
@@ -46,6 +47,7 @@ export const UserManagementPage = () => {
       params.append('limit', 12);
       if (search.trim()) params.append('search', search.trim());
       if (roleFilter !== 'ALL') params.append('role', roleFilter);
+      if (effectiveRoleFilter !== 'ALL') params.append('effectiveRole', effectiveRoleFilter);
       if (departmentFilter !== 'ALL') params.append('department', departmentFilter);
 
       const { data } = await api.get(`/admin/users?${params.toString()}`);
@@ -60,7 +62,7 @@ export const UserManagementPage = () => {
 
   useEffect(() => {
     fetchUsers(1);
-  }, [roleFilter, departmentFilter]);
+  }, [roleFilter, effectiveRoleFilter, departmentFilter]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -166,16 +168,28 @@ export const UserManagementPage = () => {
           </Button>
         </form>
 
-        <div className="flex gap-3 w-full md:w-auto">
+        <div className="flex flex-wrap gap-3 w-full md:w-auto">
           <select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
             className="text-xs py-2 px-3 border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none"
           >
-            <option value="ALL">All Roles</option>
+            <option value="ALL">All Base Roles</option>
             <option value="Student">Student</option>
             <option value="Organizer">Organizer</option>
             <option value="Admin">Admin</option>
+          </select>
+
+          <select
+            value={effectiveRoleFilter}
+            onChange={(e) => setEffectiveRoleFilter(e.target.value)}
+            className="text-xs py-2 px-3 border border-slate-300 rounded-lg bg-white text-slate-700 focus:outline-none"
+          >
+            <option value="ALL">All Club Roles</option>
+            <option value="CLUB_HEAD">Club Head</option>
+            <option value="ORGANIZER">Club Organizer</option>
+            <option value="TEMP_ORGANIZER">Temp Event Organizer</option>
+            <option value="VOLUNTEER">Attendance Volunteer</option>
           </select>
 
           <select
@@ -235,9 +249,20 @@ export const UserManagementPage = () => {
                       <td className="py-3 px-4 font-mono">{u.universityRollNo}</td>
                       <td className="py-3 px-4">{u.department}</td>
                       <td className="py-3 px-4">
-                        <Badge variant={u.role === 'Admin' ? 'navy' : u.role === 'Organizer' ? 'primary' : 'default'}>
-                          {u.role}
-                        </Badge>
+                        <div className="flex flex-wrap gap-1 items-center">
+                          <Badge variant={u.role === 'Admin' ? 'navy' : u.role === 'Organizer' ? 'primary' : 'default'}>
+                            {u.role}
+                          </Badge>
+                          {(u.clubMemberships || []).map((m) => (
+                            <span
+                              key={`${u._id}-${m.clubId}-${m.role}`}
+                              title={m.designation ? `${m.clubName} (${m.designation})` : m.clubName}
+                              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200"
+                            >
+                              {m.role.replace('_', ' ')} · {m.clubName}
+                            </span>
+                          ))}
+                        </div>
                       </td>
                       <td className="py-3 px-4">
                         {u.isEmailVerified ? (

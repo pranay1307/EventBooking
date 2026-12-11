@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { Event } from '../models/Event.js';
 import { Venue } from '../models/Venue.js';
 import { User } from '../models/User.js';
+import { ClubMembership } from '../models/ClubMembership.js';
 import { Registration } from '../models/Registration.js';
 import { ApprovalLog } from '../models/ApprovalLog.js';
 import { Notification } from '../models/Notification.js';
@@ -206,7 +207,7 @@ export const reviewProposal = catchAsync(async (req, res, next) => {
  * List users with search and role filters
  */
 export const getUsers = catchAsync(async (req, res) => {
-  const { search, role, department, page = 1, limit = 15 } = req.query;
+  const { search, role, effectiveRole, department, page = 1, limit = 15 } = req.query;
 
   const query = {};
   if (role && role !== 'ALL') {
@@ -224,6 +225,20 @@ export const getUsers = catchAsync(async (req, res) => {
     ];
   }
 
+  const now = new Date();
+  if (effectiveRole && effectiveRole !== 'ALL') {
+    if (['CLUB_HEAD', 'ORGANIZER', 'TEMP_ORGANIZER', 'VOLUNTEER'].includes(effectiveRole)) {
+      const matchingMemberships = await ClubMembership.find({
+        role: effectiveRole,
+        status: 'ACTIVE',
+        $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gt: now } }]
+      }).distinct('userId');
+      query._id = { $in: matchingMemberships };
+    } else {
+      query.role = effectiveRole;
+    }
+  }
+
   const pageNum = Math.max(1, parseInt(page, 10));
   const limitNum = Math.max(1, Math.min(50, parseInt(limit, 10)));
   const skip = (pageNum - 1) * limitNum;
@@ -233,13 +248,52 @@ export const getUsers = catchAsync(async (req, res) => {
       .select('-refreshTokenHash -passwordResetToken -emailVerificationToken')
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(limitNum),
+      .limit(limitNum)
+      .lean(),
     User.countDocuments(query)
   ]);
 
+  const userIds = users.map((u) => u._id);
+  const memberships = userIds.length
+    ? await ClubMembership.find({
+        userId: { $in: userIds },
+        status: 'ACTIVE',
+        $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gt: now } }]
+      })
+        .populate('clubId', 'name slug organizationType status validUntil logoUrl')
+        .lean()
+    : [];
+
+  const membershipByUser = new Map();
+  for (const m of memberships) {
+    if (!m.clubId || m.clubId.status !== 'ACTIVE') continue;
+    if (m.clubId.validUntil && new Date(m.clubId.validUntil) <= now) continue;
+    const key = String(m.userId);
+    if (!membershipByUser.has(key)) membershipByUser.set(key, []);
+    membershipByUser.get(key).push({
+      clubId: m.clubId._id,
+      clubName: m.clubId.name,
+      organizationType: m.clubId.organizationType,
+      logoUrl: m.clubId.logoUrl || '',
+      role: m.role,
+      designation: m.designation || '',
+      expiresAt: m.expiresAt || null
+    });
+  }
+
+  const enrichedUsers = users.map((u) => {
+    const userMemberships = membershipByUser.get(String(u._id)) || [];
+    const effectiveRoles = Array.from(new Set([u.role, ...userMemberships.map((m) => m.role)]));
+    return {
+      ...u,
+      clubMemberships: userMemberships,
+      effectiveRoles
+    };
+  });
+
   res.status(200).json({
     success: true,
-    data: users,
+    data: enrichedUsers,
     pagination: {
       currentPage: pageNum,
       totalPages: Math.ceil(total / limitNum) || 1,

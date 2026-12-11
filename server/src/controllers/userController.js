@@ -15,6 +15,7 @@ const serializeProfile = (user) => ({
   fullName: user.fullName,
   email: user.email,
   universityRollNo: user.universityRollNo || '',
+  course: user.course || '',
   department: user.department,
   year: user.year || null,
   section: user.section || '',
@@ -40,7 +41,7 @@ export const getProfile = catchAsync(async (req, res, next) => {
 });
 
 export const updateProfile = catchAsync(async (req, res, next) => {
-  const { fullName, phoneNumber, avatarUrl, year, section, universityRollNo, department } = req.body;
+  const { fullName, phoneNumber, avatarUrl, course, year, section, universityRollNo, department } = req.body;
   const campusConfig = await getOrCreateCampusConfig();
 
   const user = await User.findById(req.user._id).select(SAFE_PROFILE_SELECT);
@@ -73,18 +74,34 @@ export const updateProfile = catchAsync(async (req, res, next) => {
     user.avatarUrl = urlStr;
   }
 
+  const targetCourse = course !== undefined ? String(course).trim() : user.course || '';
+  if (course !== undefined && targetCourse !== '') {
+    if (Array.isArray(campusConfig.courses) && campusConfig.courses.length > 0 && !campusConfig.courses.includes(targetCourse)) {
+      return next(new AppError('Please select a valid academic program/course.', 400));
+    }
+    user.course = targetCourse;
+  }
+
+  const courseRule =
+    (user.course || targetCourse) && Array.isArray(campusConfig.academicStructure)
+      ? campusConfig.academicStructure.find((r) => r.course === (user.course || targetCourse))
+      : null;
+  const validYears = courseRule?.academicYears?.length ? courseRule.academicYears : campusConfig.academicYears;
+  const validSections = courseRule?.sections?.length ? courseRule.sections : campusConfig.sections;
+  const validDepts = courseRule?.departments?.length ? courseRule.departments : campusConfig.departments;
+
   if (year !== undefined && year !== '') {
     const numericYear = Number(year);
-    if (!campusConfig.academicYears.includes(numericYear)) {
-      return next(new AppError('Please select a valid academic year.', 400));
+    if (!validYears.includes(numericYear)) {
+      return next(new AppError('Please select a valid academic year for your program.', 400));
     }
     user.year = numericYear;
   }
 
   if (section !== undefined && section !== '') {
     const cleanSection = String(section).trim().toUpperCase();
-    if (!campusConfig.sections.includes(cleanSection)) {
-      return next(new AppError('Please select a valid section.', 400));
+    if (!validSections.includes(cleanSection)) {
+      return next(new AppError('Please select a valid section for your program.', 400));
     }
     user.section = cleanSection;
   }
@@ -103,7 +120,7 @@ export const updateProfile = catchAsync(async (req, res, next) => {
   }
 
   if (department !== undefined && department !== '' && user.role !== ROLES.ADMIN) {
-    if (!user.department && campusConfig.departments.includes(String(department).trim())) {
+    if (!user.department && validDepts.includes(String(department).trim())) {
       user.department = String(department).trim();
     }
   }
