@@ -89,37 +89,55 @@ export const DashboardLayout = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
-      {/* Mobile Top Header */}
-      <div className="md:hidden bg-academic-navy text-white px-4 py-3 flex items-center justify-between border-b border-slate-800">
-        <Link to="/" className="flex items-center space-x-2">
-          <Calendar className="w-5 h-5 text-academic-blue" />
-          <span className="font-bold text-sm tracking-tight">EventNest Portal</span>
+    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row overflow-x-hidden">
+      {/* Mobile & Tablet Top Header (320px - 1023px) */}
+      <div className="lg:hidden sticky top-0 z-30 bg-academic-navy text-white px-4 py-3 flex items-center justify-between border-b border-slate-800 shadow-sm print:hidden">
+        <Link to="/" className="flex items-center space-x-2 min-w-0">
+          <Calendar className="w-5 h-5 text-academic-blue flex-shrink-0" />
+          <span className="font-bold text-sm tracking-tight truncate">EventNest Portal</span>
         </Link>
         <button
+          type="button"
           onClick={() => setSidebarOpen(!sidebarOpen)}
           aria-label="Toggle sidebar navigation"
-          className="p-1 rounded text-slate-300 hover:text-white"
+          aria-expanded={sidebarOpen}
+          className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
         >
-          {sidebarOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+          {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
       </div>
 
+      {/* Mobile/Tablet Backdrop */}
+      {sidebarOpen && (
+        <div
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-30 bg-slate-900/50 backdrop-blur-xs lg:hidden"
+        />
+      )}
+
       {/* Sidebar Navigation */}
       <aside
-        className={`w-full md:w-64 bg-academic-navy text-slate-300 flex-shrink-0 flex flex-col justify-between border-r border-slate-800 ${
-          sidebarOpen ? 'block' : 'hidden md:flex'
+        className={`fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] lg:static lg:w-60 xl:w-64 bg-academic-navy text-slate-300 flex-shrink-0 flex flex-col justify-between border-r border-slate-800 overflow-y-auto transition-transform duration-200 print:hidden ${
+          sidebarOpen ? 'translate-x-0 flex' : '-translate-x-full hidden lg:flex lg:translate-x-0'
         }`}
       >
         <div>
           {/* Brand header */}
-          <div className="p-5 border-b border-slate-800 hidden md:flex items-center justify-between">
+          <div className="p-5 border-b border-slate-800 flex items-center justify-between">
             <Link to="/" className="flex items-center space-x-2">
               <div className="w-8 h-8 rounded bg-academic-blue flex items-center justify-center text-white">
                 <Calendar className="w-4 h-4" />
               </div>
               <span className="font-bold text-white tracking-tight text-base">EventNest</span>
             </Link>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Close navigation drawer"
+              className="lg:hidden p-1 rounded text-slate-400 hover:text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
 
           {/* User Brief Info */}
@@ -244,8 +262,8 @@ export const DashboardLayout = () => {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto">
+      {/* Main Content Area (min-w-0 prevents flex child horizontal overflow on mobile/tablet) */}
+      <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
         <Outlet />
       </main>
     </div>

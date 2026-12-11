@@ -272,12 +272,12 @@ export const ClubHeadDashboard = () => {
   const totalClubRegistrations = clubEvents.reduce((sum, e) => sum + (e.registeredCount || 0), 0);
 
   return (
-    <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
       {/* Top Bar */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-slate-200">
-        <div>
-          <div className="flex items-center space-x-2">
-            <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
               Club Leadership &amp; Team Hub
             </h1>
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-900 uppercase">
@@ -300,7 +300,7 @@ export const ClubHeadDashboard = () => {
                   if (clubStorageKey) localStorage.setItem(clubStorageKey, found.club._id);
                 }
               }}
-              className="text-xs font-semibold p-2 rounded-lg border border-slate-300 bg-white text-slate-800"
+              className="text-xs font-semibold p-2 rounded-lg border border-slate-300 bg-white text-slate-800 w-full sm:w-auto max-w-full min-w-0"
             >
               {myClubs.map((mc) => (
                 <option key={mc.club._id} value={mc.club._id}>
