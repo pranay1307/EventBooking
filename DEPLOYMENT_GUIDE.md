@@ -16,7 +16,7 @@
 
 ## 2. Same-Origin Cookie & CORS Strategy (Vercel + Render)
 
-- `client/vercel.json` proxies `/api/:path*` directly to your Render backend URL (`https://<your-render-service>.onrender.com/api/:path*`) and rewrites all other routes to `/index.html` for SPA direct URL navigation.
+- `client/vercel.json` proxies `/api/:path*` directly to your Render backend URL (`https://eventnest-api.onrender.com/api/:path*` — **update this destination in `client/vercel.json` to match your actual Render service URL before deploying**) and rewrites all other routes to `/index.html` for SPA direct URL navigation.
 - Because the browser talks to `https://<your-vercel-app>.vercel.app/api/v1/...`, `HttpOnly` `refreshToken` cookies remain **same-origin** (`SameSite=Lax`, `Secure=true` in production).
 - In Render, set:
   - `NODE_ENV=production`
@@ -69,7 +69,10 @@
 ## 6. Deployment & Rollback Procedure
 
 1. **Pre-Deploy:** Run `npm --prefix server run test:unit`, `npm --prefix server run test:integration`, `npm --prefix client run lint`, and `npm --prefix client run build`.
-2. **Rollback:**
+2. **GitHub Actions CI Secrets (`.github/workflows/ci.yml`):**
+   - Lint, unit tests, and frontend build run automatically on every `push` / `pull_request`.
+   - Isolated integration tests run when `MONGO_TEST_URI` is configured in GitHub Repository Secrets (`MONGO_TEST_URI`, `JWT_ACCESS_SECRET`, `QR_SIGNING_SECRET`, `OTP_SECRET` — **never** use production `eventnext` credentials for `MONGO_TEST_URI`).
+3. **Rollback:**
    - **Frontend (Vercel):** Instant rollback to the previous production deployment in Vercel Dashboard → Deployments → *Promote to Production*.
    - **Backend (Render):** Roll back to the previous commit/deploy in Render Dashboard → Events/Deploys → *Rollback*, or `git revert <commit>` and redeploy.
    - **Database:** Restore from MongoDB Atlas snapshot if a schema/data change requires recovery (never run `seed:demo` against production).

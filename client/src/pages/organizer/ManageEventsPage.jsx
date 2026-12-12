@@ -460,7 +460,7 @@ export const ManageEventsPage = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 p-3 rounded-lg border border-slate-200">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-slate-50 p-3 rounded-lg border border-slate-200">
               <div><span className="text-slate-500">Capacity:</span> <strong>{analyticsData.maxCapacity}</strong></div>
               <div><span className="text-slate-500">Available:</span> <strong>{analyticsData.remainingSeats}</strong></div>
               <div><span className="text-slate-500">Cancelled:</span> <strong>{analyticsData.cancelledCount || 0}</strong></div>

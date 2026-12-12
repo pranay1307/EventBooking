@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import api from '../../services/api.js';
 import { Button } from '../../components/common/Button.jsx';
-import { Badge } from '../../components/common/Badge.jsx';
 
 export const GateScannerPage = () => {
   const { id } = useParams();

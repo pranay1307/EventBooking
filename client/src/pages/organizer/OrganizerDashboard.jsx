@@ -1,15 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  Calendar,
-  PlusCircle,
-  Clock,
-  CheckCircle2,
-  Users,
-  QrCode,
-  ArrowRight,
-  AlertCircle
-} from 'lucide-react';
+import { Calendar, PlusCircle } from 'lucide-react';
 import api from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Badge } from '../../components/common/Badge.jsx';
@@ -41,7 +32,6 @@ export const OrganizerDashboard = () => {
     return eff === 'APPROVED' || eff === 'ONGOING';
   }).length;
   const pendingEvents = events.filter((e) => e.status === 'PENDING_APPROVAL').length;
-  const draftEvents = events.filter((e) => e.status === 'DRAFT').length;
 
   const totalRegistered = events.reduce((sum, e) => sum + (e.registeredCount || 0), 0);
 

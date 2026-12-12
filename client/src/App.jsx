@@ -25,6 +25,7 @@ const VerifyEmailPage = lazyPage(() => import('./pages/public/VerifyEmailPage.js
 const ForgotPasswordPage = lazyPage(() => import('./pages/public/ForgotPasswordPage.jsx'), 'ForgotPasswordPage');
 const ResetPasswordPage = lazyPage(() => import('./pages/public/ResetPasswordPage.jsx'), 'ResetPasswordPage');
 const AboutPage = lazyPage(() => import('./pages/public/AboutPage.jsx'), 'AboutPage');
+const ClubsDirectoryPage = lazyPage(() => import('./pages/public/ClubsDirectoryPage.jsx'), 'ClubsDirectoryPage');
 const ContactPage = lazyPage(() => import('./pages/public/ContactPage.jsx'), 'ContactPage');
 const NotificationsPage = lazyPage(() => import('./pages/student/NotificationsPage.jsx'), 'NotificationsPage');
 
@@ -85,6 +86,7 @@ function App() {
             {/* Public Website Routes */}
             <Route path="/" element={<PublicLayout><HomePage /></PublicLayout>} />
             <Route path="/events" element={<PublicLayout><EventDirectoryPage /></PublicLayout>} />
+            <Route path="/clubs" element={<PublicLayout><ClubsDirectoryPage /></PublicLayout>} />
             <Route path="/events/:id" element={<PublicLayout><EventDetailPage /></PublicLayout>} />
             <Route path="/login" element={<GuestRoute><PublicLayout><LoginPage /></PublicLayout></GuestRoute>} />
             <Route path="/register" element={<GuestRoute><PublicLayout><RegisterPage /></PublicLayout></GuestRoute>} />

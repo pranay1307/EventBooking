@@ -28,11 +28,20 @@ let httpServer = null;
 let baseUrl = '';
 
 export const startTestServerAndDb = async () => {
-  if (mongoose.connection.readyState === 0) {
-    await mongoose.connect(config.mongoUri, { dbName: TEST_DB_NAME });
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SAFETY ABORT: Integration tests are forbidden in NODE_ENV=production.');
   }
 
-  if (mongoose.connection.name !== TEST_DB_NAME) {
+  const testUri = process.env.MONGO_TEST_URI || process.env.MONGO_URI || config.mongoUri;
+  if (!testUri) {
+    throw new Error('SAFETY ABORT: MONGO_TEST_URI (or local dev MONGO_URI) is required for integration tests.');
+  }
+
+  if (mongoose.connection.readyState === 0) {
+    await mongoose.connect(testUri, { dbName: TEST_DB_NAME });
+  }
+
+  if (mongoose.connection.name !== TEST_DB_NAME || mongoose.connection.name === 'eventnext') {
     throw new Error(
       `SAFETY ABORT: Connected DB "${mongoose.connection.name}" does not match isolated "${TEST_DB_NAME}".`
     );

@@ -10,7 +10,6 @@ export const StudentDashboard = () => {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [pendingInvites, setPendingInvites] = useState([]);
-  const [myClubs, setMyClubs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -18,17 +17,15 @@ export const StudentDashboard = () => {
     setLoading(true);
     setError('');
     try {
-      const [passesRes, notifRes, invitesRes, clubsRes] = await Promise.all([
+      const [passesRes, notifRes, invitesRes] = await Promise.all([
         api.get('/registrations/my-passes'),
         api.get('/notifications'),
-        api.get('/invitations/my').catch(() => ({ data: { data: [] } })),
-        api.get('/clubs/my').catch(() => ({ data: { data: [] } }))
+        api.get('/invitations/my').catch(() => ({ data: { data: [] } }))
       ]);
       setPasses(passesRes.data?.data || []);
       setNotifications(notifRes.data?.data?.notifications || []);
       setUnreadCount(notifRes.data?.data?.unreadCount || 0);
       setPendingInvites(invitesRes.data?.data || []);
-      setMyClubs(clubsRes.data?.data || []);
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to load dashboard records.');
     } finally {
@@ -60,9 +57,13 @@ export const StudentDashboard = () => {
     }
   };
 
-  const registeredCount = passes.filter((p) => p.status === 'REGISTERED').length;
-  const attendedCount = passes.filter((p) => p.status === 'ATTENDED').length;
-  const recentUpcomingPasses = passes.filter((p) => p.status === 'REGISTERED').slice(0, 3);
+  const registeredCount = passes.filter(
+    (p) => (p.effectiveStatus || p.status) === 'REGISTERED' && !p.isExpired
+  ).length;
+  const attendedCount = passes.filter((p) => (p.effectiveStatus || p.status) === 'ATTENDED').length;
+  const recentUpcomingPasses = passes
+    .filter((p) => (p.effectiveStatus || p.status) === 'REGISTERED' && !p.isExpired)
+    .slice(0, 3);
 
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto space-y-8">

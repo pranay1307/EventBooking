@@ -134,7 +134,9 @@ export const MyRegistrationsPage = () => {
               <tbody className="divide-y divide-slate-100">
                 {registrations.map((r) => {
                   const eventObj = r.eventId;
-                  const isAttended = r.status === 'ATTENDED';
+                  const effStatus = r.effectiveStatus || r.status;
+                  const isAttended = effStatus === 'ATTENDED';
+                  const isExpired = effStatus === 'EXPIRED' || Boolean(r.isExpired);
                   const isEventCompleted =
                     eventObj &&
                     (eventObj.status === 'COMPLETED' ||
@@ -156,8 +158,10 @@ export const MyRegistrationsPage = () => {
                       <td className="px-5 py-3.5">
                         {isAttended ? (
                           <Badge variant="success">Attended</Badge>
-                        ) : r.status === 'CANCELLED' ? (
+                        ) : effStatus === 'CANCELLED' ? (
                           <Badge variant="danger">Cancelled</Badge>
+                        ) : isExpired ? (
+                          <Badge variant="default">Expired</Badge>
                         ) : (
                           <Badge variant="warning">Registered</Badge>
                         )}

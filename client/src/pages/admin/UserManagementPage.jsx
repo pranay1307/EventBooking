@@ -2,15 +2,9 @@ import React, { useState, useEffect } from 'react';
 import {
   Users,
   Search,
-  Filter,
-  Shield,
-  UserCheck,
-  UserX,
   AlertCircle,
   ChevronLeft,
-  ChevronRight,
-  Mail,
-  GraduationCap
+  ChevronRight
 } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';

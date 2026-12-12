@@ -190,6 +190,7 @@ describe('API Integration: Master QA Final Corrections (Stages 1-5)', () => {
       membershipExpiresAt: new Date(now + 7 * 86400000).toISOString()
     });
     assert.equal(validVolInvite.status, 201);
+    assert.equal(validVolInvite.data.data.designation, '');
 
     // QA-015: Structured event eligibility enforcement on registration
     const eceRegRes = await eceClient.post(`/registrations/events/${clubAEvent._id}`);

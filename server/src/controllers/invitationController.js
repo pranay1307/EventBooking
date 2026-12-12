@@ -102,13 +102,7 @@ export const sendInvitation = catchAsync(async (req, res, next) => {
     invitedEmail: cleanEmail,
     invitedUserId: targetUser ? targetUser._id : undefined,
     role: resolvedRole,
-    designation:
-      designation?.trim() ||
-      (resolvedRole === 'VOLUNTEER'
-        ? 'Attendance Volunteer'
-        : resolvedRole === 'TEMP_ORGANIZER'
-        ? 'Temporary Event Organizer'
-        : 'Organizing Lead'),
+    designation: designation !== undefined ? String(designation).trim() : '',
     assignedEvents: validatedEventIds,
     membershipExpiresAt: parsedMembershipExpiry,
     tokenHash,
