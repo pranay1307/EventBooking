@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Building2, Search, Calendar, ArrowRight, Users } from 'lucide-react';
 import api from '../../services/api.js';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle.js';
@@ -9,10 +9,26 @@ import { Modal } from '../../components/common/Modal.jsx';
 
 export const ClubsDirectoryPage = () => {
   useDocumentTitle('Clubs & Societies — EventNest', 'Explore active campus clubs, societies, and organizing committees on EventNest.');
+  const [searchParams, setSearchParams] = useSearchParams();
   const [clubs, setClubs] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState('ALL');
+  const rawType = searchParams.get('type') || 'ALL';
+  const typeFilter = ['ALL', 'CLUB', 'SOCIETY', 'DEPARTMENT_CELL', 'TEMPORARY_TEAM'].includes(rawType) ? rawType : 'ALL';
+  const search = searchParams.get('q') || '';
+
+  const setTypeFilter = (nextType) => {
+    const next = new URLSearchParams(searchParams);
+    if (!nextType || nextType === 'ALL') next.delete('type');
+    else next.set('type', nextType);
+    setSearchParams(next, { replace: true });
+  };
+
+  const setSearch = (nextSearch) => {
+    const next = new URLSearchParams(searchParams);
+    if (!nextSearch) next.delete('q');
+    else next.set('q', nextSearch);
+    setSearchParams(next, { replace: true });
+  };
 
   const [selectedClub, setSelectedClub] = useState(null);
   const [clubEvents, setClubEvents] = useState([]);

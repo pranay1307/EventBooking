@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ShieldCheck,
   CheckCircle,
@@ -18,9 +19,19 @@ import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 
 export const ProposalReviewPage = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [proposals, setProposals] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState('PENDING_APPROVAL');
+  const rawStatus = searchParams.get('status') || 'PENDING_APPROVAL';
+  const statusFilter = ['PENDING_APPROVAL', 'AMENDMENTS', 'APPROVED', 'REJECTED', 'ALL'].includes(rawStatus)
+    ? rawStatus
+    : 'PENDING_APPROVAL';
+  const setStatusFilter = (nextStatus) => {
+    const next = new URLSearchParams(searchParams);
+    if (!nextStatus || nextStatus === 'PENDING_APPROVAL') next.delete('status');
+    else next.set('status', nextStatus);
+    setSearchParams(next, { replace: true });
+  };
   const [pagination, setPagination] = useState({ currentPage: 1, totalPages: 1, totalItems: 0 });
 
   // Modal states

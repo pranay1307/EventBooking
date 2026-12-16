@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ClipboardList, CheckCircle, Star } from 'lucide-react';
 import api from '../../services/api.js';
 import { Badge } from '../../components/common/Badge.jsx';
@@ -8,9 +8,17 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 
 export const MyRegistrationsPage = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [registrations, setRegistrations] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const rawStatus = searchParams.get('status') || 'ALL';
+  const statusFilter = ['ALL', 'REGISTERED', 'ATTENDED', 'CANCELLED', 'EXPIRED'].includes(rawStatus) ? rawStatus : 'ALL';
+  const setStatusFilter = (nextStatus) => {
+    const next = new URLSearchParams(searchParams);
+    if (!nextStatus || nextStatus === 'ALL') next.delete('status');
+    else next.set('status', nextStatus);
+    setSearchParams(next, { replace: true });
+  };
 
   // Feedback Modal State (EN-008)
   const [feedbackModalEvent, setFeedbackModalEvent] = useState(null);

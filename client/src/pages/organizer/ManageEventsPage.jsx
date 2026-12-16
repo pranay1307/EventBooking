@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Calendar, PlusCircle, Users, QrCode, Send, BarChart2, Edit2, FileEdit } from 'lucide-react';
 import api from '../../services/api.js';
 import { useCampusConfig } from '../../context/ConfigContext.jsx';
@@ -20,9 +20,17 @@ const toLocalDatetimeInput = (iso) => {
 export const ManageEventsPage = () => {
   const { campusConfig } = useCampusConfig();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [events, setEvents] = useState([]);
   const [venues, setVenues] = useState([]);
-  const [scopeFilter, setScopeFilter] = useState('ALL');
+  const rawScope = searchParams.get('scope') || 'ALL';
+  const scopeFilter = ['ALL', 'MY_EVENTS', 'CLUB_EVENTS', 'ASSIGNED_EVENTS', 'HISTORICAL'].includes(rawScope) ? rawScope : 'ALL';
+  const setScopeFilter = (nextScope) => {
+    const next = new URLSearchParams(searchParams);
+    if (!nextScope || nextScope === 'ALL') next.delete('scope');
+    else next.set('scope', nextScope);
+    setSearchParams(next, { replace: true });
+  };
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
 

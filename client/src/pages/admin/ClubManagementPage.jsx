@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Shield,
@@ -16,10 +17,24 @@ import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { ImageUpload } from '../../components/common/ImageUpload.jsx';
 
 export const ClubManagementPage = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [clubs, setClubs] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [typeFilter, setTypeFilter] = useState('ALL');
-  const [searchTerm, setSearchTerm] = useState('');
+  const rawType = searchParams.get('type') || 'ALL';
+  const typeFilter = ['ALL', 'CLUB', 'SOCIETY', 'DEPARTMENT_CELL', 'TEMPORARY_TEAM'].includes(rawType) ? rawType : 'ALL';
+  const searchTerm = searchParams.get('q') || '';
+  const setTypeFilter = (nextType) => {
+    const next = new URLSearchParams(searchParams);
+    if (!nextType || nextType === 'ALL') next.delete('type');
+    else next.set('type', nextType);
+    setSearchParams(next, { replace: true });
+  };
+  const setSearchTerm = (nextQ) => {
+    const next = new URLSearchParams(searchParams);
+    if (!nextQ) next.delete('q');
+    else next.set('q', nextQ);
+    setSearchParams(next, { replace: true });
+  };
 
   // Create / Edit Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
