@@ -22,6 +22,11 @@ const registrationSchema = new mongoose.Schema(
       type: String,
       required: true
     },
+    ticketVersion: {
+      type: Number,
+      default: 1,
+      min: 1
+    },
     status: {
       type: String,
       enum: Object.values(REGISTRATION_STATUS),

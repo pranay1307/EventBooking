@@ -1,0 +1,53 @@
+name: EventNest CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install workspace dependencies
+        run: npm ci
+      - name: Lint frontend
+        run: npm --prefix client run lint
+      - name: Run backend unit tests
+        env:
+          NODE_ENV: test
+          EMAIL_MODE: test
+          MONGO_URI: mongodb://127.0.0.1:27017/eventnest_unit_test
+          JWT_ACCESS_SECRET: unit-test-only-jwt-placeholder
+          QR_SIGNING_SECRET: unit-test-only-qr-placeholder
+          OTP_SECRET: unit-test-only-otp-placeholder
+        run: npm --prefix server run test:unit
+      - name: Build frontend production bundle
+        run: npm --prefix client run build
+      - name: Check isolated integration test configuration
+        id: integration-env
+        env:
+          MONGO_TEST_URI: ${{ secrets.MONGO_TEST_URI }}
+        run: |
+          if [ -n "$MONGO_TEST_URI" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping isolated integration tests: MONGO_TEST_URI secret is not configured."
+          fi
+      - name: Run backend integration tests (isolated test DB)
+        if: steps.integration-env.outputs.enabled == 'true'
+        env:
+          MONGO_TEST_URI: ${{ secrets.MONGO_TEST_URI }}
+          JWT_ACCESS_SECRET: ${{ secrets.JWT_ACCESS_SECRET }}
+          QR_SIGNING_SECRET: ${{ secrets.QR_SIGNING_SECRET }}
+          OTP_SECRET: ${{ secrets.OTP_SECRET }}
+          NODE_ENV: test
+          EMAIL_MODE: test
+        run: npm --prefix server run test:integration

@@ -1,4 +1,4 @@
-import app from './app.js';
+﻿import app from './app.js';
 import { config } from './config/environment.js';
 import { connectDB } from './config/db.js';
 
@@ -7,7 +7,7 @@ const startServer = async () => {
   await connectDB();
 
   const server = app.listen(config.port, () => {
-    console.log(`[Server] EventNext API running in ${config.nodeEnv} mode on port ${config.port}`);
+    console.log(`[Server] EventNest API running in ${config.nodeEnv} mode on port ${config.port}`);
   });
 
   const handleShutdown = (signal) => {

@@ -1,11 +1,11 @@
 # REST API Documentation & Specification
-## EventNext — Campus Event Management Platform for KIET Group of Institutions
+## EventNest — Campus Event Management Platform for KIET Group of Institutions
 
-**Document Version:** 1.1.0  
+**Document Version:** 2.0.0  
 **Authors:** Senior Software Architect & Security Engineer  
 **API Specification Standard:** RESTful JSON API  
-**Base URL:** `https://eventnext.kiet.edu/api/v1` (Local: `http://localhost:5000/api/v1`)  
-**Status:** Under Review (Awaiting Stakeholder Sign-Off)
+**Base URL:** `https://EventNest.kiet.edu/api/v1` (Local: `http://localhost:5000/api/v1`)  
+**Status:** Production-Hardened (Gap Closure Complete)  
 
 ---
 
@@ -72,19 +72,22 @@
 {
   "fullName": "Pranav Sharma",
   "email": "pranav.210029@kiet.edu",
-  "password": "SecurePassword123!",
   "universityRollNo": "2100290100045",
   "department": "CSE",
   "year": 3,
   "section": "A",
-  "phoneNumber": "9876543210"
+  "phoneNumber": "9876543210",
+  "password": "SecurePassword123!",
+  "confirmPassword": "SecurePassword123!"
 }
 ```
 - **Response `201 Created`:**
 ```json
 {
   "success": true,
-  "message": "Registration successful. A verification token has been sent to your email.",
+  "emailDelivered": true,
+  "requiresVerification": true,
+  "message": "Registration successful! Please enter the 6-digit verification code sent to your email.",
   "data": {
     "user": {
       "id": "65b9e1234567890abcdef101",
@@ -98,24 +101,24 @@
 }
 ```
 
-### 2.2 Verify College Email
+### 2.2 Verify College Email (6-Digit OTP)
 - **Method & Route:** `POST /api/v1/auth/verify-email`
-- **Access Level:** Public
-- **Request Body:** `{ "token": "4a7f8b9c...64charHexToken" }`
+- **Access Level:** Public (IP + Account Rate Limited)
+- **Request Body:** `{ "email": "pranav.210029@kiet.edu", "otp": "482910" }`
 - **Response `200 OK`:**
 ```json
 {
   "success": true,
-  "message": "Email ownership confirmed successfully. You can now register for campus events.",
-  "data": { "isEmailVerified": true }
+  "message": "Email verified successfully! You can now sign in to your EventNest account.",
+  "data": { "isEmailVerified": true, "email": "pranav.210029@kiet.edu" }
 }
 ```
 
-### 2.3 Resend Verification Email
+### 2.3 Resend Verification OTP
 - **Method & Route:** `POST /api/v1/auth/resend-verification`
-- **Access Level:** Public
+- **Access Level:** Public (60s Cooldown + Hourly Account Cap)
 - **Request Body:** `{ "email": "pranav.210029@kiet.edu" }`
-- **Response `200 OK`:** `{ "success": true, "message": "Verification link sent." }`
+- **Response `200 OK`:** `{ "success": true, "emailDelivered": true, "cooldownSeconds": 60, "message": "A new 6-digit verification code has been sent to your email." }`
 
 ### 2.4 User Login
 - **Method & Route:** `POST /api/v1/auth/login`
@@ -168,8 +171,8 @@
 
 ### 2.7 Logout (Session Revocation)
 - **Method & Route:** `POST /api/v1/auth/logout`
-- **Access Level:** Authenticated
-- **Behavior:** Wipes `user.refreshTokenHash = null` in DB and clears `refreshToken` cookie.
+- **Access Level:** Public/Authenticated
+- **Behavior:** Marks the matching `Session` document `isRevoked: true` in MongoDB and clears the `refreshToken` cookie (immediately invalidating both refresh and `sid`-bound access tokens).
 - **Response `200 OK`:** `{ "success": true, "message": "Logged out successfully" }`
 
 ### 2.8 Change Password
@@ -537,9 +540,9 @@
 - **Response `200 OK`:** Aggregated score, rating distribution (1-5), and reviews list.
 
 ### 9.3 Get User Notifications
-- **Method & Route:** `GET /api/v1/notifications`
+- **Method & Route:** `GET /api/v1/notifications?filter=ALL|UNREAD&page=1&limit=20`
 - **Access Level:** Authenticated (Any role)
-- **Response `200 OK`:** Unread and past notifications.
+- **Response `200 OK`:** Paginated unread/all notifications with `unreadCount`.
 
 ### 9.4 Mark Notification as Read
 - **Method & Route:** `PATCH /api/v1/notifications/:id/read`
@@ -548,3 +551,30 @@
 ### 9.5 Mark All Notifications as Read
 - **Method & Route:** `PATCH /api/v1/notifications/read-all`
 - **Access Level:** Authenticated
+
+---
+
+## 10. Clubs, Invitations, Media Ownership, Team Scopes & Governance Endpoints
+
+### 10.1 Club Directory & Protected Member Roster
+- `GET /api/v1/clubs` — Public active clubs directory (`status=ACTIVE`, optional search).
+- `GET /api/v1/clubs/:id` — Public club details (name, logo, description, upcoming public events; no private roster).
+- `GET /api/v1/clubs/:id/events` — Public upcoming/approved events for a club.
+- `GET /api/v1/clubs/:id/members` — **Protected (`verifyToken` + Scoped Club Head / Admin RBAC)**. Supports pagination & search; returns minimal membership fields only.
+- `PATCH /api/v1/clubs/:id/members/:userId` & `DELETE /api/v1/clubs/:id/members/:userId` — Update or revoke club membership (Club Head / Admin).
+
+### 10.2 Organizer & Volunteer Invitations
+- `POST /api/v1/invitations` — Create scoped invitation (`CLUB_HEAD`, `ORGANIZER`, `TEMP_ORGANIZER`, `VOLUNTEER`) with optional `assignedEvents` & `membershipExpiresAt`.
+- `POST /api/v1/invitations/:id/accept` — Transactional atomic acceptance; preserves `Student` role while granting scoped capabilities.
+- `POST /api/v1/invitations/:id/decline` / `DELETE /api/v1/invitations/:id` — Decline or revoke pending invitation.
+- `POST /api/v1/invitations/:id/resend` — Resend invitation email with updated `lastSentAt`.
+
+### 10.3 Event Team Assignments & Media Ownership
+- `GET /api/v1/events/:id/team`, `POST /api/v1/events/:id/team`, `DELETE /api/v1/events/:id/team/:assignmentId` — Manage event-scoped `TEMP_ORGANIZER` / `VOLUNTEER` team assignments.
+- `PATCH /api/v1/events/:id/media` — Update event banner/gallery using verified `MediaAsset` ownership; safely cleans up replaced unreferenced assets post-save.
+- `POST /api/v1/media/upload` & `DELETE /api/v1/media` — Authenticated, magic-byte & dimension validated Cloudinary uploads and resource-scoped deletions (`409 Conflict` if referenced).
+
+### 10.4 Dynamic Campus Config & Audit Logs
+- `GET /api/v1/config` — Public institutional configuration (courses, departments, years, sections, categories, eligibility rules, `branding.collegeLogoUrl`).
+- `PUT /api/v1/admin/config` — Admin-only dynamic campus config & branding update.
+- `GET /api/v1/admin/audit-logs` — Admin-only paginated governance, email delivery (`EmailDeliveryLog`), and approval logs.

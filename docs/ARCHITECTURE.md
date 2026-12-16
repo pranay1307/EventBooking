@@ -1,26 +1,23 @@
 # System Architecture & Technical Design Document
-## EventNext — Campus Event Management Platform for KIET Group of Institutions
+## EventNest — Campus Event Management Platform for KIET Group of Institutions
 
-**Document Version:** 1.1.0  
+**Document Version:** 2.0.0  
 **Authors:** Senior Software Architect & Security Engineer  
-**Target Portfolio Profile:** SDE-1 Production-Grade Full-Stack Showcase  
-**Status:** Under Review (Awaiting Stakeholder Sign-Off)
+**Status:** Production-Hardened (Gap Closure Complete)  
 
 ---
 
 ## 1. High-Level Architectural Overview
 
-EventNext is structured as a decoupled, multi-tier Client-Server architecture operating over a stateless RESTful HTTP interface. It follows a clean monolithic MVC + Service pattern in Node.js/Express, paired with a React 18 Single Page Application (SPA) bundled via Vite.
-
-The architecture emphasizes **engineering rigor suitable for an SDE-1 portfolio project**: strict privilege controls, cryptographic token security, ACID transactions for concurrency safety, and clean separation of concerns, while intentionally avoiding unnecessary enterprise complexities like microservices or distributed queues.
+EventNest is structured as a decoupled, multi-tier Client-Server architecture operating over a stateless RESTful HTTP interface. It follows a clean monolithic MVC + Service pattern in Node.js/Express, paired with a React 18 Single Page Application (SPA) bundled via Vite.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                             CLIENT TIER (BROWSER)                           │
 │  React 18 SPA (Vite) + Tailwind CSS + Axios Interceptors                    │
-│  ├── Student UI (Discovery, QR Passes, Feedback)                           │
-│  ├── Organizer UI (Proposal Studio, Attendee Roster, Camera QR Scanner)     │
-│  └── Admin UI (Approval Desk, Venue Conflict Inspector, User Role Manager)  │
+│  ├── Student UI (Discovery, Club Directory, QR Passes, Completed Feedback)  │
+│  ├── Organizer / Club Head / Volunteer UI (/organizer/*, /club-head/*)     │
+│  └── Admin UI (Approval Desk, Venue OCC, Clubs, Campus Config, Audit Logs)  │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │ HTTPS / REST (JSON)
                                        │ Authorization: Bearer <Access_Token>
@@ -28,32 +25,33 @@ The architecture emphasizes **engineering rigor suitable for an SDE-1 portfolio 
 ┌──────────────────────────────────────▼──────────────────────────────────────┐
 │                    API GATEWAY / MIDDLEWARE PIPELINE                        │
 │  ├── Helmet (Security Headers) & Strict CORS Policy                         │
-│  ├── Rate Limiters (Auth: 5/15m, Global: 300/15m)                           │
-│  ├── JSON Body Parser & Sanitization                                        │
-│  ├── `verifyToken` (JWT Access Token Guard)                                 │
-│  ├── `requireVerifiedEmail` (Gate for event registration)                   │
-│  ├── `authorizeRoles('Student', 'Organizer', 'Admin')`                      │
-│  └── `checkEventOwnership` (Enforces IDOR defense on Organizer APIs)        │
+│  ├── Rate Limiters (Auth, Media Upload, Global)                             │
+│  ├── JSON Body Parser & Regex/Input Sanitization (`escapeRegex`)            │
+│  ├── `verifyToken` (JWT Access Token Guard + Session Validation)            │
+│  ├── `requireVerifiedEmail` (Gate for event registration & protected ops)   │
+│  ├── `requireOrganizerCapability` / `requireClubHeadCapability` / Roles     │
+│  └── `checkEventAction` / `checkClubOwnership` (`authorizationService`)     │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │
 ┌──────────────────────────────────────▼──────────────────────────────────────┐
 │                APPLICATION / BUSINESS LOGIC LAYER (MVC + SERVICE)           │
-│  ├── Controllers (Input Extraction, HTTP Mapping, Standard JSON Envelopes)  │
+│  ├── Controllers (Auth, Event, Club, Invitation, Media, Reg, Admin, Config) │
 │  └── Services (Domain Logic & Persistence Coordination):                    │
-│       ├── AuthService (Bcrypt, JWT Signing, Refresh Token Rotation)         │
-│       ├── EmailService (Crypto Verification Tokens, SMTP/Nodemailer)        │
-│       ├── EventService (Lifecycle State Machine, Proposal Resubmissions)    │
-│       ├── VenueService (Simplified Interval Overlap Detection)              │
-│       ├── RegistrationService (ACID MongoDB Session Transactions)           │
-│       └── QRScannerService (HMAC-SHA256 Signing & Atomic Check-in)          │
+│       ├── authorizationService (Scoped RBAC, Expiration & Capability Eval)  │
+│       ├── cloudinaryService (Magic-Byte & Dimension Validation, CDN Upload) │
+│       ├── emailService (HMAC OTPs, Invitations, Tracked EmailDeliveryLog)   │
+│       ├── qrService (HMAC-SHA256 Signing & Atomic Gate Check-In)            │
+│       └── venueService / transactionService (OCC & ACID Sessions)           │
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        │ Mongoose ODM 8.x
 ┌──────────────────────────────────────▼──────────────────────────────────────┐
 │                            DATA PERSISTENCE TIER                            │
 │  MongoDB Atlas (Replica Set with Multi-Document ACID Transactions)          │
-│  ├── Collections: Users, Venues, Events, Registrations, Logs, Feedback      │
-│  ├── Compound Unique Index on { eventId: 1, studentId: 1 }                  │
-│  └── Transactional Sessions for Seat Reservations & Venue Approvals        │
+│  ├── Collections: User, Session, CampusConfig, Club, ClubMembership,        │
+│  │   OrganizerInvitation, Venue, Event, Registration, MediaAsset,           │
+│  │   Notification, Feedback, ApprovalLog, AuditLog, EmailDeliveryLog        │
+│  ├── Partial & Compound Unique Indexes (RollNo, Pending Invites, Regs)      │
+│  └── Transactional Sessions for Registrations, Invites & Admin Guards       │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -121,21 +119,22 @@ To ensure absolute build stability and zero peer dependency conflicts:
   ```
   This script reads `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_NAME` directly from environment variables, hashes the password with bcrypt, and idempotently upserts the Admin record with `role: 'Admin'`.
 
-### 3.2 Email Ownership Verification Flow
+### 3.2 Six-Digit Email OTP Ownership Verification Flow
 Because institutional infrastructure is decoupled and unverified:
-1. Upon registration, the server generates a cryptographically secure random token:
+1. Upon registration (with all mandatory student fields validated on frontend, backend, and Mongoose schema), the server generates a cryptographically random 6-digit OTP:
    ```javascript
-   const verificationToken = crypto.randomBytes(32).toString('hex');
-   const verificationTokenHash = crypto.createHash('sha256').update(verificationToken).digest('hex');
-   user.emailVerificationToken = verificationTokenHash;
-   user.emailVerificationExpires = Date.now() + 24 * 60 * 60 * 1000; // 24 hours
+   const otp = crypto.randomInt(0, 1000000).toString().padStart(6, '0');
+   const challengeId = crypto.randomBytes(16).toString('hex');
+   const otpDigest = crypto
+     .createHmac('sha256', config.jwt.otpSecret)
+     .update(`${user._id}:${user.email}:${challengeId}:${otp}:EMAIL_VERIFICATION`)
+     .digest('hex');
+   user.emailOtpExpires = Date.now() + 5 * 60 * 1000; // 5 minutes
    ```
-2. The unhashed `verificationToken` is emailed to the user as a link:
-   `https://eventnext.kiet.edu/verify-email?token=<verificationToken>`
-3. In local development or testing environments, `nodemailer` logs the verification URL to the console (or uses an Ethereal test inbox).
-4. A dedicated middleware `requireVerifiedEmail` blocks event registration until `user.isEmailVerified === true`.
+2. When `EMAIL_MODE=smtp` (including local development), Nodemailer dispatches a branded OTP email over STARTTLS (port 587) without silent fallback.
+3. Unverified accounts are blocked at login (`403` with recovery prompt) and protected routes until verified using constant-time digest comparison (`crypto.timingSafeEqual`) within 5 attempts.
 
-### 3.3 Refresh Token Rotation, Hashed Storage & Session Revocation
+### 3.3 Refresh Token Rotation, Dedicated Session Model & Revocation
 To mitigate the risk of token theft or XSS leakage:
 ```
 [Client Login / Refresh] 
@@ -144,14 +143,14 @@ To mitigate the risk of token theft or XSS leakage:
 [Generate random Refresh Token: crypto.randomBytes(40).toString('hex')]
          │
          ▼
-[Compute SHA-256 Hash of Refresh Token] ──► Save in MongoDB: user.refreshTokenHash
+[Compute SHA-256 Hash] ──► Save in MongoDB Session Collection (with familyId & sid)
          │
          ▼
-[Send raw Refresh Token in HttpOnly, SameSite=Lax, Secure Cookie]
+[Send raw Refresh Token in HttpOnly, SameSite=Lax Cookie + Access Token bound to sid]
 ```
 
-- **Rotation on Use:** Every time `/api/v1/auth/refresh-token` is invoked, the presented refresh token is verified against `user.refreshTokenHash`. If valid, a new refresh token is generated, hashed, saved, and returned in the cookie, invalidating the old one.
-- **Reuse / Theft Detection:** If an incoming refresh token's hash does not match `user.refreshTokenHash` but matches a recently invalidated token, the server assumes token theft has occurred, wipes `user.refreshTokenHash = null`, and forces immediate re-authentication across all devices.
+- **Atomic Rotation on Use:** Every time `/api/v1/auth/refresh-token` is invoked, `Session.findOneAndUpdate({ refreshTokenHash, consumedAt: null, isRevoked: false, expiresAt: { $gt: now } })` atomically claims the session, issues a rotated token pair in the same `familyId`, and prevents duplicate successor races.
+- **Reuse / Theft Detection with Grace Window:** Concurrent browser refresh requests within 5 seconds return a benign `409 REFRESH_RACE_CONFLICT` without revoking sessions. Replaying a consumed token after 5 seconds terminates the entire session family immediately.
 - **Solving Cross-Site Cookies between Vercel & Render via Same-Origin API Proxy:**
   When the client is hosted on Vercel (`*.vercel.app`) and the API backend on Render (`*.onrender.com`), browsers treat them as cross-site (different eTLD+1), which causes browsers like Safari and Brave to block `SameSite=Lax` cookies or reject third-party cookies.
   To solve this cleanly without domain mismatches:
@@ -160,27 +159,19 @@ To mitigate the risk of token theft or XSS leakage:
      ```json
      {
        "rewrites": [
-         { "source": "/api/:path*", "destination": "https://eventnext-api.onrender.com/api/:path*" },
+         { "source": "/api/:path*", "destination": "https://EventNest-api.onrender.com/api/:path*" },
          { "source": "/(.*)", "destination": "/index.html" }
        ]
      }
      ```
-  3. Consequently, from the browser's perspective, API requests are **100% same-origin** (`https://eventnext.vercel.app/api/...`), allowing standard first-party `SameSite=Lax` cookies to persist reliably.
-  4. **Explicit CSRF Defense:** All Axios client requests pass a custom header `X-Requested-With: XMLHttpRequest` or `X-Client-App: EventNext`. State-mutating API requests reject requests missing this header when cookie authentication is active.
-- **Immediate Enforcement of Role Changes & Suspensions:**
-  JWT access tokens are stateless, which can cause a delay if an admin deactivates a malicious account or demotes an organizer. In EventNext, `verifyToken` middleware performs a lightweight indexed database projection:
-  ```javascript
-  const user = await User.findById(decoded.id).select('role isActive isEmailVerified');
-  if (!user || !user.isActive) {
-    return next(new AppError('Your account has been suspended or deleted. Please contact admin.', 401));
-  }
-  req.user = user; // Instantly reflects current database role
-  ```
-  This guarantees that account suspensions and role demotions take effect on the **very next HTTP request**, without waiting for the 15-minute access token to expire.
+  3. Consequently, from the browser's perspective, API requests are **100% same-origin** (`https://EventNest.vercel.app/api/...`), allowing standard first-party `SameSite=Lax` cookies to persist reliably.
+  4. **Explicit CSRF Defense:** All Axios client requests pass custom headers `X-Requested-With: XMLHttpRequest` and `X-Client-App: EventNest`. State-mutating API requests reject requests missing these headers.
+- **Immediate Enforcement of Role Changes, Session Revocation & Suspensions:**
+  `verifyToken` checks both the `Session` (`sid`, `isRevoked: false`, `expiresAt > now`) and the `User` (`isActive`, `isEmailVerified`, `role`) on every protected request so logout, password changes, role updates, and suspensions take effect immediately.
 - **Session Revocation & Password Recovery:**
-  - On `/api/v1/auth/logout`: Clears the cookie and sets `user.refreshTokenHash = null`.
-  - On password change or account suspension: Invalidation of `refreshTokenHash` terminates all existing sessions.
-  - *Password Recovery Policy:* Explicitly deferred to Phase 2 (Post-MVP) to prioritize core campus event scheduling and ticketing flows. In Phase 1, password changes are supported via `/api/v1/auth/change-password` for authenticated sessions, and admin accounts can reset user credentials directly via CLI seeder if needed.
+  - On `/api/v1/auth/logout`: Revokes the active `Session` record and clears the `refreshToken` cookie.
+  - On password change, password reset, or account suspension: Revokes all active `Session` records for the user.
+  - Password recovery is fully supported via expiring SHA-256 hashed reset links (`/forgot-password`, `/reset-password`).
 
 ### 3.4 Resource Ownership Protection (IDOR Defense)
 Organizers must not be able to modify, view rosters, or scan passes for events hosted by other clubs.

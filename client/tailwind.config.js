@@ -7,18 +7,31 @@ export default {
   theme: {
     extend: {
       colors: {
+        academic: {
+          navy: '#142B4A',     // Primary
+          indigo: '#4F46E5',   // Accent / CTA
+          blue: '#2563EB',     // Secondary
+          bg: '#FFFFFF',       // Main background
+          alt: '#F5F7FA',      // Alternate background
+          text: '#1F2937',     // Primary text
+          muted: '#64748B',    // Secondary text
+          border: '#E2E8F0',   // Border
+          success: '#15803D',  // Success
+          error: '#DC2626',    // Error
+          warning: '#B45309'   // Warning
+        },
         brand: {
-          50: '#eff6ff',
-          100: '#dbeafe',
+          50: '#f0f5fa',
+          100: '#e1ecf6',
           500: '#2563eb',
           600: '#1d4ed8',
-          700: '#1e40af',
-          900: '#1e3a8a'
-        },
-        gold: {
-          500: '#f59e0b',
-          600: '#d97706'
+          700: '#142b4a',
+          800: '#0f2038',
+          900: '#0a1626'
         }
+      },
+      fontFamily: {
+        sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif']
       }
     }
   },
