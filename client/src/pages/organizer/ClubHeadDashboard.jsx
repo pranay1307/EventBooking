@@ -729,34 +729,48 @@ export const ClubHeadDashboard = () => {
             </div>
           </div>
 
-          {['TEMP_ORGANIZER', 'VOLUNTEER'].includes(inviteRole) && clubEvents.length === 0 && (
+          {['TEMP_ORGANIZER', 'VOLUNTEER'].includes(inviteRole) &&
+            clubEvents.filter((e) => !['COMPLETED', 'CANCELLED'].includes(e.effectiveStatus || e.status) && (!e.endDate || new Date(e.endDate) >= new Date())).length === 0 && (
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
-              This organization has no eligible events yet. Create an event first before inviting a{' '}
+              This organization has no active or upcoming events available for operational assignment. Create or schedule an event first before inviting a{' '}
               {inviteRole === 'VOLUNTEER' ? 'Attendance Volunteer' : 'Temporary Event Organizer'}.
             </div>
           )}
 
-          {clubEvents.length > 0 && (
+          {clubEvents.filter((e) => !['COMPLETED', 'CANCELLED'].includes(e.effectiveStatus || e.status) && (!e.endDate || new Date(e.endDate) >= new Date())).length > 0 && (
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 {['TEMP_ORGANIZER', 'VOLUNTEER'].includes(inviteRole)
-                  ? 'Assigned Events * (Select at least 1 event)'
+                  ? 'Assigned Events * (Select at least 1 active/upcoming event)'
                   : 'Restrict to Specific Events (Optional — leave empty for all club events)'}
               </label>
-              <div className="max-h-28 overflow-y-auto border border-slate-200 rounded-lg p-2 space-y-1 bg-slate-50">
-                {clubEvents.map((evt) => (
-                  <label key={evt._id} className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={inviteEventIds.includes(evt._id)}
-                      onChange={(e) => {
-                        if (e.target.checked) setInviteEventIds((prev) => [...prev, evt._id]);
-                        else setInviteEventIds((prev) => prev.filter((id) => id !== evt._id));
-                      }}
-                    />
-                    <span className="truncate">{evt.title}</span>
-                  </label>
-                ))}
+              <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-lg p-2 space-y-1.5 bg-slate-50">
+                {clubEvents
+                  .filter((e) => !['COMPLETED', 'CANCELLED'].includes(e.effectiveStatus || e.status) && (!e.endDate || new Date(e.endDate) >= new Date()))
+                  .map((evt) => {
+                    const eff = (evt.effectiveStatus || evt.status || 'UPCOMING').replace('_', ' ');
+                    const dateStr = evt.startDate
+                      ? new Date(evt.startDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+                      : '';
+                    return (
+                      <label key={evt._id} className="flex items-center justify-between gap-2 cursor-pointer text-[11px]">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={inviteEventIds.includes(evt._id)}
+                            onChange={(e) => {
+                              if (e.target.checked) setInviteEventIds((prev) => [...prev, evt._id]);
+                              else setInviteEventIds((prev) => prev.filter((id) => id !== evt._id));
+                            }}
+                          />
+                          <span className="truncate font-medium text-slate-800">{evt.title}</span>
+                        </span>
+                        <span className="text-[10px] text-slate-500 whitespace-nowrap flex-shrink-0">
+                          {dateStr} · {eff}
+                        </span>
+                      </label>
+                    );
+                  })}
               </div>
             </div>
           )}
@@ -822,20 +836,36 @@ export const ClubHeadDashboard = () => {
               <label className="block font-semibold text-slate-700 mb-1">
                 Event-Specific Assignments (leave unchecked for club-wide)
               </label>
-              <div className="max-h-32 overflow-y-auto border border-slate-200 rounded-lg p-2 space-y-1 bg-slate-50">
-                {clubEvents.map((evt) => (
-                  <label key={evt._id} className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={memberAssignedEvents.includes(evt._id)}
-                      onChange={(e) => {
-                        if (e.target.checked) setMemberAssignedEvents((prev) => [...prev, evt._id]);
-                        else setMemberAssignedEvents((prev) => prev.filter((id) => id !== evt._id));
-                      }}
-                    />
-                    <span className="truncate">{evt.title}</span>
-                  </label>
-                ))}
+              <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-lg p-2 space-y-1.5 bg-slate-50">
+                {clubEvents
+                  .filter((evt) => {
+                    const isInactive = ['COMPLETED', 'CANCELLED'].includes(evt.effectiveStatus || evt.status) || (evt.endDate && new Date(evt.endDate) < new Date());
+                    return !isInactive || memberAssignedEvents.includes(evt._id);
+                  })
+                  .map((evt) => {
+                    const eff = (evt.effectiveStatus || evt.status || 'UPCOMING').replace('_', ' ');
+                    const dateStr = evt.startDate
+                      ? new Date(evt.startDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+                      : '';
+                    return (
+                      <label key={evt._id} className="flex items-center justify-between gap-2 cursor-pointer text-[11px]">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={memberAssignedEvents.includes(evt._id)}
+                            onChange={(e) => {
+                              if (e.target.checked) setMemberAssignedEvents((prev) => [...prev, evt._id]);
+                              else setMemberAssignedEvents((prev) => prev.filter((id) => id !== evt._id));
+                            }}
+                          />
+                          <span className="truncate font-medium text-slate-800">{evt.title}</span>
+                        </span>
+                        <span className="text-[10px] text-slate-500 whitespace-nowrap flex-shrink-0">
+                          {dateStr} · {eff}
+                        </span>
+                      </label>
+                    );
+                  })}
               </div>
             </div>
           )}

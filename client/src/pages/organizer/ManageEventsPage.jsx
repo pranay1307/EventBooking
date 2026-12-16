@@ -360,10 +360,12 @@ export const ManageEventsPage = () => {
                       {evt.registeredCount || 0} {(evt.registeredCount || 0) === 1 ? 'Student' : 'Students'}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold">Faculty Lead</span>
-                    <span className="font-semibold text-slate-800">{evt.facultyCoordinatorName}</span>
-                  </div>
+                  {evt.facultyCoordinatorName && (
+                    <div>
+                      <span className="text-slate-400 block text-[10px] uppercase font-bold">Faculty Coordinator</span>
+                      <span className="font-semibold text-slate-800">{evt.facultyCoordinatorName}</span>
+                    </div>
+                  )}
                   <div>
                     <span className="text-slate-400 block text-[10px] uppercase font-bold">Registration Cutoff</span>
                     <span className="font-semibold text-slate-800">
@@ -470,11 +472,11 @@ export const ManageEventsPage = () => {
                     )}
                   </div>
 
-                  <div>
+                  <div className="pt-2 sm:pt-0 sm:pl-3 sm:border-l border-slate-200 flex-shrink-0">
                     {effStatus !== 'CANCELLED' && !isCompleted && (
                       <button
                         onClick={() => handleCancelEvent(evt._id)}
-                        className="text-academic-error hover:underline font-semibold"
+                        className="px-3 py-1.5 rounded-lg bg-red-50 text-academic-error border border-red-200 hover:bg-red-100 font-semibold transition-colors"
                       >
                         Cancel Event
                       </button>

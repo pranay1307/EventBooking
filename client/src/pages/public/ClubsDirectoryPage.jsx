@@ -191,10 +191,10 @@ export const ClubsDirectoryPage = () => {
                   <span>View Upcoming Events</span>
                 </button>
                 <Link
-                  to={`/events?club=${club._id}`}
+                  to={`/events?clubId=${club._id}`}
                   className="text-xs font-semibold text-academic-blue hover:underline inline-flex items-center gap-1"
                 >
-                  <span>Directory</span>
+                  <span>Browse Club Events</span>
                   <ArrowRight className="w-3 h-3" />
                 </Link>
               </div>
