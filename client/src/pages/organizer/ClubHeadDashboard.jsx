@@ -714,9 +714,14 @@ export const ClubHeadDashboard = () => {
             </div>
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Membership Expiry (Optional)</label>
+              <label className="block font-semibold text-slate-700 mb-1">
+                {['TEMP_ORGANIZER', 'VOLUNTEER'].includes(inviteRole)
+                  ? 'Membership Expiry * (Required)'
+                  : 'Membership Expiry (Optional)'}
+              </label>
               <input
                 type="date"
+                required={['TEMP_ORGANIZER', 'VOLUNTEER'].includes(inviteRole)}
                 value={inviteExpiry}
                 onChange={(e) => setInviteExpiry(e.target.value)}
                 className="w-full p-2.5 border border-slate-300 rounded-lg"
@@ -724,10 +729,19 @@ export const ClubHeadDashboard = () => {
             </div>
           </div>
 
+          {['TEMP_ORGANIZER', 'VOLUNTEER'].includes(inviteRole) && clubEvents.length === 0 && (
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
+              This organization has no eligible events yet. Create an event first before inviting a{' '}
+              {inviteRole === 'VOLUNTEER' ? 'Attendance Volunteer' : 'Temporary Event Organizer'}.
+            </div>
+          )}
+
           {clubEvents.length > 0 && (
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                Restrict to Specific Events (Optional — leave empty for all club events)
+                {['TEMP_ORGANIZER', 'VOLUNTEER'].includes(inviteRole)
+                  ? 'Assigned Events * (Select at least 1 event)'
+                  : 'Restrict to Specific Events (Optional — leave empty for all club events)'}
               </label>
               <div className="max-h-28 overflow-y-auto border border-slate-200 rounded-lg p-2 space-y-1 bg-slate-50">
                 {clubEvents.map((evt) => (

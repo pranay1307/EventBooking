@@ -356,13 +356,50 @@ export const ProposalReviewPage = () => {
       >
         {inspectingProposal && (
           <div className="space-y-4 text-xs text-slate-700">
-            {(inspectingProposal.posterUrl || inspectingProposal.bannerUrl) && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2 flex justify-center">
-                <img
-                  src={inspectingProposal.posterUrl || inspectingProposal.bannerUrl}
-                  alt={inspectingProposal.title}
-                  className="max-h-64 w-auto object-contain rounded-lg"
-                />
+            {(inspectingProposal.posterUrl || inspectingProposal.bannerUrl || inspectingProposal.logoUrl) && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-wrap items-center justify-center gap-4">
+                {(inspectingProposal.posterUrl || inspectingProposal.bannerUrl) && (
+                  <img
+                    src={inspectingProposal.posterUrl || inspectingProposal.bannerUrl}
+                    alt={inspectingProposal.title}
+                    className="max-h-60 w-auto object-contain rounded-lg"
+                  />
+                )}
+                {inspectingProposal.logoUrl && (
+                  <img
+                    src={inspectingProposal.logoUrl}
+                    alt={`${inspectingProposal.title} logo`}
+                    className="w-20 h-20 object-contain rounded-xl border border-slate-200 bg-white p-1"
+                  />
+                )}
+              </div>
+            )}
+
+            {inspectingProposal.hasConflict && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2 text-xs text-red-800">
+                <AlertTriangle className="w-4 h-4 text-academic-error flex-shrink-0 mt-0.5" />
+                <span>
+                  <strong>Schedule Overlap Detected:</strong> Another active event is scheduled in{' '}
+                  {inspectingProposal.venueRef?.name}.
+                </span>
+              </div>
+            )}
+
+            {inspectingProposal.clubRef && (
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-indigo-50/60 border border-indigo-200">
+                {inspectingProposal.clubRef.logoUrl && (
+                  <img
+                    src={inspectingProposal.clubRef.logoUrl}
+                    alt={inspectingProposal.clubRef.name}
+                    className="w-9 h-9 rounded-lg object-cover border border-indigo-200 bg-white flex-shrink-0"
+                  />
+                )}
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-indigo-700 block">
+                    Organizing {inspectingProposal.clubRef.organizationType?.replace('_', ' ') || 'Organization'}
+                  </span>
+                  <span className="font-bold text-slate-900">{inspectingProposal.clubRef.name}</span>
+                </div>
               </div>
             )}
 
@@ -394,6 +431,27 @@ export const ProposalReviewPage = () => {
               <div>
                 <span className="text-slate-400 font-semibold block">Eligibility</span>
                 <span className="font-bold text-slate-900">{inspectingProposal.eligibility || 'Open to all students'}</span>
+                {(inspectingProposal.eligibilityCriteria?.allowedCourses?.length > 0 ||
+                  inspectingProposal.eligibilityCriteria?.allowedDepartments?.length > 0 ||
+                  inspectingProposal.eligibilityCriteria?.allowedYears?.length > 0) && (
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {inspectingProposal.eligibilityCriteria.allowedCourses?.map((c) => (
+                      <span key={c} className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-semibold">
+                        {c}
+                      </span>
+                    ))}
+                    {inspectingProposal.eligibilityCriteria.allowedDepartments?.map((d) => (
+                      <span key={d} className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+                        {d}
+                      </span>
+                    ))}
+                    {inspectingProposal.eligibilityCriteria.allowedYears?.map((y) => (
+                      <span key={y} className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+                        Year {y}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               {inspectingProposal.facultyCoordinatorName && (
                 <div>
@@ -412,14 +470,37 @@ export const ProposalReviewPage = () => {
               </p>
             </div>
 
+            {Array.isArray(inspectingProposal.gallery) && inspectingProposal.gallery.length > 0 && (
+              <div>
+                <h4 className="font-bold text-slate-900 mb-1.5">Event Gallery ({inspectingProposal.gallery.length})</h4>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {inspectingProposal.gallery.map((img, idx) => (
+                    <img
+                      key={img.publicId || idx}
+                      src={img.url}
+                      alt={`Gallery ${idx + 1}`}
+                      className="h-20 w-full object-cover rounded-lg border border-slate-200"
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
             {inspectingProposal.pendingAmendment?.status === 'PENDING' && inspectingProposal.pendingAmendment?.data && (
               <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
-                <h4 className="font-bold text-amber-900">Proposed Amendment Changes</h4>
-                <div className="space-y-1">
+                <h4 className="font-bold text-amber-900">Proposed Amendment (Original vs. Proposed)</h4>
+                <div className="space-y-1.5">
                   {Object.entries(inspectingProposal.pendingAmendment.data).map(([field, val]) => (
-                    <div key={field} className="text-[11px] flex flex-wrap gap-2">
-                      <span className="font-bold text-slate-800">{field}:</span>
-                      <span className="text-emerald-800 font-semibold">{typeof val === 'object' ? JSON.stringify(val) : String(val)}</span>
+                    <div key={field} className="text-[11px] bg-white/80 p-2 rounded border border-amber-200/70">
+                      <span className="font-bold text-slate-800 block">{field}</span>
+                      <span className="text-slate-500 line-through mr-2">
+                        {typeof inspectingProposal[field] === 'object'
+                          ? JSON.stringify(inspectingProposal[field])
+                          : String(inspectingProposal[field] ?? '—')}
+                      </span>
+                      <span className="text-emerald-800 font-semibold">
+                        &rarr; {typeof val === 'object' ? JSON.stringify(val) : String(val)}
+                      </span>
                     </div>
                   ))}
                 </div>
