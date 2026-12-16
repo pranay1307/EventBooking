@@ -1,16 +1,46 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, PlusCircle, Users, QrCode, Send, BarChart2, Edit2 } from 'lucide-react';
+import { Calendar, PlusCircle, Users, QrCode, Send, BarChart2, Edit2, FileEdit } from 'lucide-react';
 import api from '../../services/api.js';
+import { useCampusConfig } from '../../context/ConfigContext.jsx';
 import { Badge } from '../../components/common/Badge.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { EligibilityCriteriaEditor } from '../../components/events/EligibilityCriteriaEditor.jsx';
+
+const toLocalDatetimeInput = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const offset = d.getTimezoneOffset() * 60000;
+  return new Date(d.getTime() - offset).toISOString().slice(0, 16);
+};
 
 export const ManageEventsPage = () => {
+  const { campusConfig } = useCampusConfig();
   const [events, setEvents] = useState([]);
+  const [venues, setVenues] = useState([]);
   const [scopeFilter, setScopeFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
+
+  // Amendment modal (QA-033)
+  const [amendmentModalOpen, setAmendmentModalOpen] = useState(false);
+  const [amendmentEvent, setAmendmentEvent] = useState(null);
+  const [amendmentForm, setAmendmentForm] = useState({
+    title: '',
+    description: '',
+    venueRef: '',
+    startDate: '',
+    endDate: '',
+    registrationDeadline: '',
+    maxCapacity: '',
+    eligibility: '',
+    eligibilityCriteria: { allowedCourses: [], allowedDepartments: [], allowedYears: [] },
+    facultyCoordinatorName: '',
+    facultyCoordinatorPhone: ''
+  });
+  const [amendmentError, setAmendmentError] = useState('');
 
   // Announcement modal
   const [announcementModalOpen, setAnnouncementModalOpen] = useState(false);
@@ -96,6 +126,69 @@ export const ManageEventsPage = () => {
       setAnnouncementHistory(histRes.data?.data?.announcements || []);
     } catch (err) {
       setFeedbackBanner(err.response?.data?.message || 'Failed to broadcast announcement.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleOpenAmendmentModal = async (evt) => {
+    setAmendmentEvent(evt);
+    setAmendmentError('');
+    setAmendmentForm({
+      title: evt.title || '',
+      description: evt.description || '',
+      venueRef: evt.venueRef?._id || evt.venueRef || '',
+      startDate: toLocalDatetimeInput(evt.startDate),
+      endDate: toLocalDatetimeInput(evt.endDate),
+      registrationDeadline: toLocalDatetimeInput(evt.registrationDeadline),
+      maxCapacity: evt.maxCapacity || '',
+      eligibility: evt.eligibility || '',
+      eligibilityCriteria: {
+        allowedCourses: Array.isArray(evt.eligibilityCriteria?.allowedCourses) ? evt.eligibilityCriteria.allowedCourses : [],
+        allowedDepartments: Array.isArray(evt.eligibilityCriteria?.allowedDepartments) ? evt.eligibilityCriteria.allowedDepartments : [],
+        allowedYears: Array.isArray(evt.eligibilityCriteria?.allowedYears) ? evt.eligibilityCriteria.allowedYears : []
+      },
+      facultyCoordinatorName: evt.facultyCoordinatorName || '',
+      facultyCoordinatorPhone: evt.facultyCoordinatorPhone || ''
+    });
+    setAmendmentModalOpen(true);
+    if (venues.length === 0) {
+      try {
+        const { data } = await api.get('/venues');
+        setVenues((data.data || []).filter((v) => v.isAvailable !== false));
+      } catch {
+        // Non-blocking
+      }
+    }
+  };
+
+  const handleSubmitAmendment = async (e) => {
+    e.preventDefault();
+    if (!amendmentEvent) return;
+    setActionLoading(true);
+    setAmendmentError('');
+    try {
+      const payload = {
+        title: amendmentForm.title.trim(),
+        description: amendmentForm.description.trim(),
+        venueRef: amendmentForm.venueRef || undefined,
+        startDate: amendmentForm.startDate ? new Date(amendmentForm.startDate).toISOString() : undefined,
+        endDate: amendmentForm.endDate ? new Date(amendmentForm.endDate).toISOString() : undefined,
+        registrationDeadline: amendmentForm.registrationDeadline
+          ? new Date(amendmentForm.registrationDeadline).toISOString()
+          : undefined,
+        maxCapacity: Number(amendmentForm.maxCapacity),
+        eligibility: amendmentForm.eligibility.trim(),
+        eligibilityCriteria: amendmentForm.eligibilityCriteria,
+        facultyCoordinatorName: amendmentForm.facultyCoordinatorName.trim(),
+        facultyCoordinatorPhone: amendmentForm.facultyCoordinatorPhone.trim()
+      };
+      const { data } = await api.post(`/events/${amendmentEvent._id}/amendment`, payload);
+      setFeedbackBanner(data.message || 'Amendment submitted for administrative review.');
+      setAmendmentModalOpen(false);
+      await fetchEvents(scopeFilter);
+    } catch (err) {
+      setAmendmentError(err.response?.data?.message || 'Failed to submit amendment request.');
     } finally {
       setActionLoading(false);
     }
@@ -287,6 +380,19 @@ export const ManageEventsPage = () => {
                           <BarChart2 className="w-3.5 h-3.5" />
                           <span>Analytics</span>
                         </button>
+
+                        {effStatus === 'APPROVED' && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAmendmentModal(evt)}
+                            className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold hover:bg-indigo-100 inline-flex items-center space-x-1"
+                          >
+                            <FileEdit className="w-3.5 h-3.5" />
+                            <span>
+                              {evt.pendingAmendment?.status === 'PENDING' ? 'Update Amendment' : 'Request Amendment'}
+                            </span>
+                          </button>
+                        )}
                       </>
                     )}
 
@@ -504,6 +610,139 @@ export const ManageEventsPage = () => {
         ) : (
           <div className="py-6 text-center text-xs text-academic-error">Unable to load turnout analytics.</div>
         )}
+      </Modal>
+
+      {/* Controlled Event Amendment Request Modal (QA-033) */}
+      <Modal
+        isOpen={amendmentModalOpen}
+        onClose={() => setAmendmentModalOpen(false)}
+        title={`Request Amendment: ${amendmentEvent?.title || ''}`}
+        size="lg"
+      >
+        <form onSubmit={handleSubmitAmendment} className="space-y-4 text-xs">
+          <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-900">
+            The currently published event remains live for students until an administrator reviews and approves these proposed changes.
+          </div>
+
+          {amendmentError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-academic-error font-semibold">
+              {amendmentError}
+            </div>
+          )}
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Event Title *</label>
+            <input
+              type="text"
+              required
+              value={amendmentForm.title}
+              onChange={(e) => setAmendmentForm((prev) => ({ ...prev, title: e.target.value }))}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300"
+            />
+          </div>
+
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Description *</label>
+            <textarea
+              rows={3}
+              required
+              minLength={30}
+              value={amendmentForm.description}
+              onChange={(e) => setAmendmentForm((prev) => ({ ...prev, description: e.target.value }))}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Venue *</label>
+              <select
+                required
+                value={amendmentForm.venueRef}
+                onChange={(e) => setAmendmentForm((prev) => ({ ...prev, venueRef: e.target.value }))}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+              >
+                <option value="">Select Venue</option>
+                {venues.map((v) => (
+                  <option key={v._id} value={v._id}>
+                    {v.name} (Cap: {v.capacity})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Max Capacity * (Min: {amendmentEvent?.registeredCount || 1})
+              </label>
+              <input
+                type="number"
+                required
+                min={Math.max(1, amendmentEvent?.registeredCount || 1)}
+                value={amendmentForm.maxCapacity}
+                onChange={(e) => setAmendmentForm((prev) => ({ ...prev, maxCapacity: e.target.value }))}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Start Date &amp; Time *</label>
+              <input
+                type="datetime-local"
+                required
+                value={amendmentForm.startDate}
+                onChange={(e) => setAmendmentForm((prev) => ({ ...prev, startDate: e.target.value }))}
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">End Date &amp; Time *</label>
+              <input
+                type="datetime-local"
+                required
+                value={amendmentForm.endDate}
+                onChange={(e) => setAmendmentForm((prev) => ({ ...prev, endDate: e.target.value }))}
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Registration Cutoff *</label>
+              <input
+                type="datetime-local"
+                required
+                value={amendmentForm.registrationDeadline}
+                onChange={(e) => setAmendmentForm((prev) => ({ ...prev, registrationDeadline: e.target.value }))}
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+          </div>
+
+          <EligibilityCriteriaEditor
+            eligibility={amendmentForm.eligibility}
+            eligibilityCriteria={amendmentForm.eligibilityCriteria}
+            onEligibilityChange={(val) => setAmendmentForm((prev) => ({ ...prev, eligibility: val }))}
+            onCriteriaChange={(criteria) => setAmendmentForm((prev) => ({ ...prev, eligibilityCriteria: criteria }))}
+            campusConfig={campusConfig}
+          />
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setAmendmentModalOpen(false)}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={actionLoading}
+              className="px-4 py-2 rounded-lg bg-academic-navy text-white font-semibold hover:bg-slate-800 disabled:opacity-50"
+            >
+              {actionLoading ? 'Submitting...' : 'Submit Amendment for Review'}
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );
