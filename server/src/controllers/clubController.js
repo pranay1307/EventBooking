@@ -147,6 +147,12 @@ export const createClub = catchAsync(async (req, res, next) => {
     });
   }
 
+  const resolvedOrgType = organizationType || 'CLUB';
+  const allowedTypes = ['CLUB', 'SOCIETY', 'DEPARTMENT_CELL', 'TEMPORARY_TEAM'];
+  if (!allowedTypes.includes(resolvedOrgType)) {
+    return next(new AppError('Invalid organizationType. Must be CLUB, SOCIETY, DEPARTMENT_CELL, or TEMPORARY_TEAM.', 400));
+  }
+
   let parsedValidUntil;
   if (validUntil) {
     parsedValidUntil = new Date(validUntil);
@@ -154,12 +160,15 @@ export const createClub = catchAsync(async (req, res, next) => {
       return next(new AppError('Invalid temporary team validity date.', 400));
     }
   }
+  if (resolvedOrgType === 'TEMPORARY_TEAM' && (!parsedValidUntil || parsedValidUntil <= new Date())) {
+    return next(new AppError('TEMPORARY_TEAM requires a valid future validUntil date.', 400));
+  }
 
   const club = await Club.create({
     name: name.trim(),
     slug,
     description: description.trim(),
-    organizationType: organizationType || 'CLUB',
+    organizationType: resolvedOrgType,
     scope: scope || 'CAMPUS',
     department: department ? department.trim() : undefined,
     logoUrl: logoUrl ? String(logoUrl).trim() : '',
@@ -258,9 +267,9 @@ export const updateClub = catchAsync(async (req, res, next) => {
       club.slug = newSlug;
     }
     if (organizationType !== undefined) {
-      const allowedTypes = ['CLUB', 'SOCIETY', 'TEMPORARY_TEAM'];
+      const allowedTypes = ['CLUB', 'SOCIETY', 'DEPARTMENT_CELL', 'TEMPORARY_TEAM'];
       if (!allowedTypes.includes(organizationType)) {
-        return next(new AppError('Invalid organizationType. Must be CLUB, SOCIETY, or TEMPORARY_TEAM.', 400));
+        return next(new AppError('Invalid organizationType. Must be CLUB, SOCIETY, DEPARTMENT_CELL, or TEMPORARY_TEAM.', 400));
       }
       if (organizationType === 'TEMPORARY_TEAM') {
         const nextValidUntil = validUntil !== undefined ? (validUntil ? new Date(validUntil) : null) : club.validUntil;

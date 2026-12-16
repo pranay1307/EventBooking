@@ -508,5 +508,36 @@ describe('API Integration: Master QA Final Corrections (Stages 1-5)', () => {
 
     const eligibleReg = await studentClient.post(`/registrations/events/${mcaEvent._id}`, {});
     assert.equal(eligibleReg.status, 201);
+
+    // Stage 2 (QA-042): Organization types CLUB, SOCIETY, DEPARTMENT_CELL, TEMPORARY_TEAM
+    const deptCellRes = await adminClient.post('/clubs', {
+      name: 'MCA Student Cell',
+      description: 'Departmental student cell for MCA',
+      organizationType: 'DEPARTMENT_CELL',
+      scope: 'DEPARTMENT',
+      department: 'MCA'
+    });
+    assert.equal(deptCellRes.status, 201);
+    assert.equal(deptCellRes.data.data.organizationType, 'DEPARTMENT_CELL');
+
+    const clubToCellRes = await adminClient.post('/clubs', {
+      name: 'General Tech Club',
+      description: 'Tech club',
+      organizationType: 'CLUB',
+      scope: 'CAMPUS'
+    });
+    assert.equal(clubToCellRes.status, 201);
+
+    const updateToCellRes = await adminClient.put(`/clubs/${clubToCellRes.data.data._id}`, {
+      organizationType: 'DEPARTMENT_CELL',
+      scope: 'DEPARTMENT',
+      department: 'CSE'
+    });
+    assert.equal(updateToCellRes.status, 200);
+    assert.equal(updateToCellRes.data.data.organizationType, 'DEPARTMENT_CELL');
+
+    const filterCellRes = await studentClient.get('/clubs?type=DEPARTMENT_CELL');
+    assert.equal(filterCellRes.status, 200);
+    assert.ok(filterCellRes.data.data.some((c) => c.name === 'MCA Student Cell'));
   });
 });

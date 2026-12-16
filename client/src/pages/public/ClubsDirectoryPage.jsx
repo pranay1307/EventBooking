@@ -90,6 +90,7 @@ export const ClubsDirectoryPage = () => {
             { id: 'ALL', label: 'All Organizations' },
             { id: 'CLUB', label: 'Clubs' },
             { id: 'SOCIETY', label: 'Societies' },
+            { id: 'DEPARTMENT_CELL', label: 'Department Cells' },
             { id: 'TEMPORARY_TEAM', label: 'Festival & Event Teams' }
           ].map((tab) => (
             <button
