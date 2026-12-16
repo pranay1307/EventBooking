@@ -8,6 +8,7 @@ import { Button } from '../../components/common/Button.jsx';
 import { ImageUpload } from '../../components/common/ImageUpload.jsx';
 import { GalleryUpload } from '../../components/common/GalleryUpload.jsx';
 import { EligibilityCriteriaEditor } from '../../components/events/EligibilityCriteriaEditor.jsx';
+import { DateTimePicker } from '../../components/common/DateTimePicker.jsx';
 
 const toLocalDatetimeInput = (iso) => {
   if (!iso) return '';
@@ -397,47 +398,33 @@ export const EditEventPage = () => {
           </select>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">Start Date &amp; Time *</label>
-            <input
-              type="datetime-local"
-              name="startDate"
-              required
-              disabled={!isEditable}
-              value={formData.startDate}
-              onChange={handleChange}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-100"
-            />
-          </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <DateTimePicker
+            label="Start Date & Time"
+            required
+            disabled={!isEditable}
+            value={formData.startDate}
+            onChange={(val) => setFormData((prev) => ({ ...prev, startDate: val }))}
+          />
 
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">End Date &amp; Time *</label>
-            <input
-              type="datetime-local"
-              name="endDate"
-              required
-              disabled={!isEditable}
-              value={formData.endDate}
-              onChange={handleChange}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-100"
-            />
-          </div>
+          <DateTimePicker
+            label="End Date & Time"
+            required
+            disabled={!isEditable}
+            min={formData.startDate}
+            value={formData.endDate}
+            onChange={(val) => setFormData((prev) => ({ ...prev, endDate: val }))}
+          />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">Registration Deadline *</label>
-            <input
-              type="datetime-local"
-              name="registrationDeadline"
-              required
-              disabled={!isEditable}
-              value={formData.registrationDeadline}
-              onChange={handleChange}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-100"
-            />
-          </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <DateTimePicker
+            label="Registration Deadline"
+            required
+            disabled={!isEditable}
+            value={formData.registrationDeadline}
+            onChange={(val) => setFormData((prev) => ({ ...prev, registrationDeadline: val }))}
+          />
 
           <div>
             <label className="block text-slate-700 font-semibold mb-1">

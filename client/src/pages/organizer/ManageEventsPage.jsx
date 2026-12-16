@@ -8,6 +8,7 @@ import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { useToast } from '../../components/common/Toast.jsx';
 import { EligibilityCriteriaEditor } from '../../components/events/EligibilityCriteriaEditor.jsx';
+import { DateTimePicker } from '../../components/common/DateTimePicker.jsx';
 
 const toLocalDatetimeInput = (iso) => {
   if (!iso) return '';
@@ -727,37 +728,26 @@ export const ManageEventsPage = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Start Date &amp; Time *</label>
-              <input
-                type="datetime-local"
-                required
-                value={amendmentForm.startDate}
-                onChange={(e) => setAmendmentForm((prev) => ({ ...prev, startDate: e.target.value }))}
-                className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">End Date &amp; Time *</label>
-              <input
-                type="datetime-local"
-                required
-                value={amendmentForm.endDate}
-                onChange={(e) => setAmendmentForm((prev) => ({ ...prev, endDate: e.target.value }))}
-                className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Registration Cutoff *</label>
-              <input
-                type="datetime-local"
-                required
-                value={amendmentForm.registrationDeadline}
-                onChange={(e) => setAmendmentForm((prev) => ({ ...prev, registrationDeadline: e.target.value }))}
-                className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
-              />
-            </div>
+          <div className="space-y-3">
+            <DateTimePicker
+              label="Start Date & Time"
+              required
+              value={amendmentForm.startDate}
+              onChange={(val) => setAmendmentForm((prev) => ({ ...prev, startDate: val }))}
+            />
+            <DateTimePicker
+              label="End Date & Time"
+              required
+              min={amendmentForm.startDate}
+              value={amendmentForm.endDate}
+              onChange={(val) => setAmendmentForm((prev) => ({ ...prev, endDate: val }))}
+            />
+            <DateTimePicker
+              label="Registration Cutoff"
+              required
+              value={amendmentForm.registrationDeadline}
+              onChange={(val) => setAmendmentForm((prev) => ({ ...prev, registrationDeadline: val }))}
+            />
           </div>
 
           <EligibilityCriteriaEditor
