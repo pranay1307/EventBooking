@@ -19,9 +19,16 @@ export const getEventBannerImage = (event) => {
 };
 
 export const EventCard = ({ event }) => {
+  const now = new Date();
   const startDate = event.startDate ? new Date(event.startDate) : null;
+  const endDate = event.endDate ? new Date(event.endDate) : null;
+  const deadline = event.registrationDeadline ? new Date(event.registrationDeadline) : null;
   const seatsLeft = Math.max(0, (event.maxCapacity || 0) - (event.registeredCount || 0));
-  const isPast = event.endDate && new Date(event.endDate) < new Date();
+
+  const isCancelled = event.status === 'CANCELLED';
+  const isCompleted = event.status === 'COMPLETED' || (endDate && endDate < now);
+  const isOngoing = !isCancelled && !isCompleted && (event.status === 'ONGOING' || (startDate && startDate <= now && (!endDate || endDate >= now)));
+  const isDeadlinePassed = !isCancelled && !isCompleted && deadline && now > deadline;
 
   const formattedDate = startDate
     ? startDate.toLocaleDateString('en-IN', {
@@ -56,10 +63,16 @@ export const EventCard = ({ event }) => {
         />
         <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
           <Badge variant="primary">{event.category}</Badge>
-          {isPast ? (
+          {isCancelled ? (
+            <Badge variant="danger">Cancelled</Badge>
+          ) : isCompleted ? (
             <Badge variant="default">Completed</Badge>
+          ) : isOngoing ? (
+            <Badge variant="warning">Ongoing</Badge>
+          ) : isDeadlinePassed ? (
+            <Badge variant="default">Registration Closed</Badge>
           ) : seatsLeft === 0 ? (
-            <Badge variant="danger">Full</Badge>
+            <Badge variant="danger">Event Full</Badge>
           ) : (
             <Badge variant="success">{seatsLeft} spots left</Badge>
           )}
@@ -68,7 +81,7 @@ export const EventCard = ({ event }) => {
 
       {/* Event Details */}
       <div className="p-5 flex flex-col flex-grow">
-        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
+        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500 tracking-wide mb-1">
           <div className="flex items-center gap-1.5 min-w-0">
             {event.clubRef?.logoUrl && (
               <img

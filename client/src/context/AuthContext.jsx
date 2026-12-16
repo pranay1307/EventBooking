@@ -88,9 +88,27 @@ export const getPreferredDashboardForUser = (user) => {
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [activeRole, setActiveRole] = useState(() => {
     return localStorage.getItem(ACTIVE_ROLE_KEY) || null;
   });
+
+  const refreshUnreadCount = useCallback(async () => {
+    try {
+      const { data } = await api.get('/notifications?limit=1');
+      setUnreadCount(data?.data?.unreadCount ?? 0);
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user?._id) {
+      refreshUnreadCount();
+    } else {
+      setUnreadCount(0);
+    }
+  }, [user?._id, refreshUnreadCount]);
 
   // Rehydrate session on mount via centralized single-flight token refresh (EN-001A, EN-001B)
   useEffect(() => {
@@ -175,6 +193,7 @@ export const AuthProvider = ({ children }) => {
     } finally {
       setAccessToken(null);
       setUser(null);
+      setUnreadCount(0);
       localStorage.removeItem(ACTIVE_ROLE_KEY);
       localStorage.removeItem(LAST_DASHBOARD_KEY);
       broadcastAuthEvent('LOGOUT');
@@ -208,6 +227,9 @@ export const AuthProvider = ({ children }) => {
         isAdmin: flags.isAdmin,
         isScannerAuthorized: flags.isScannerAuthorized,
         authorizedDashboards: flags.authorizedDashboards,
+        unreadCount,
+        setUnreadCount,
+        refreshUnreadCount,
         login,
         register,
         logout,

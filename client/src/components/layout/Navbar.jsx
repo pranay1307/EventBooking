@@ -1,14 +1,33 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Calendar, LogOut, Shield, PlusCircle, Ticket, Menu, X, Bell, QrCode } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext.jsx';
+import { Calendar, LogOut, Shield, PlusCircle, Ticket, Menu, X, Bell, QrCode, ChevronDown, User, LayoutDashboard } from 'lucide-react';
+import { useAuth, getDefaultDashboardForUser } from '../../context/AuthContext.jsx';
 import { useCampusConfig } from '../../context/ConfigContext.jsx';
 
 export const Navbar = () => {
-  const { user, isAuthenticated, isOrganizer, isClubHead, isScannerAuthorized, isAdmin, logout } = useAuth();
+  const { user, isAuthenticated, isOrganizer, isClubHead, isScannerAuthorized, isAdmin, unreadCount, logout } = useAuth();
   const { campusConfig } = useCampusConfig();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -79,89 +98,144 @@ export const Navbar = () => {
 
           {isAuthenticated ? (
             <div className="flex items-center space-x-2 pl-3 border-l border-slate-200">
-              {/* Notifications Link */}
+              {/* Notification Bell with Unread Badge */}
               <Link
                 to="/notifications"
-                className="p-1.5 rounded-md text-slate-700 hover:bg-slate-100 hover:text-academic-navy transition-colors relative"
+                className="p-2 rounded-lg text-slate-700 hover:bg-slate-100 hover:text-academic-navy transition-colors relative"
                 title="Notifications"
+                aria-label="Notifications"
               >
                 <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-red-600 text-white text-[9px] font-bold leading-none">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
               </Link>
 
-              {/* Student Pass Link */}
+              {/* Primary Dashboard Shortcut */}
               <Link
-                to="/student/tickets"
-                className="inline-flex items-center space-x-1 text-xs font-medium px-2.5 py-1.5 rounded-md text-slate-700 hover:bg-slate-100 transition-colors"
-                title="My Passes"
+                to={getDefaultDashboardForUser(user)}
+                className="inline-flex items-center space-x-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 text-academic-navy hover:bg-slate-200 transition-colors"
               >
-                <Ticket className="w-4 h-4 text-academic-blue" />
-                <span>My Tickets</span>
-              </Link>
-
-              {/* Student Dashboard */}
-              <Link
-                to="/student/dashboard"
-                className="inline-flex items-center space-x-1 text-xs font-medium px-2.5 py-1.5 rounded-md text-slate-700 hover:bg-slate-100 transition-colors"
-              >
+                <LayoutDashboard className="w-3.5 h-3.5 text-academic-blue" />
                 <span>Dashboard</span>
               </Link>
 
-              {/* Organizer Hub */}
-              {isOrganizer && (
-                <Link
-                  to="/organizer/dashboard"
-                  className="inline-flex items-center space-x-1 text-xs font-semibold px-2.5 py-1.5 rounded-md bg-blue-50 text-academic-blue hover:bg-blue-100 border border-blue-200 transition-colors"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  <span>Organizer</span>
-                </Link>
-              )}
-
-              {/* Club Head Hub */}
-              {isClubHead && !isAdmin && (
-                <Link
-                  to="/club-head/dashboard"
-                  className="inline-flex items-center space-x-1 text-xs font-semibold px-2.5 py-1.5 rounded-md bg-indigo-50 text-academic-indigo hover:bg-indigo-100 border border-indigo-200 transition-colors"
-                >
-                  <Shield className="w-3.5 h-3.5" />
-                  <span>Club Head</span>
-                </Link>
-              )}
-
-              {/* Volunteer Scanner */}
-              {isScannerAuthorized && !isOrganizer && (
-                <Link
-                  to="/organizer/scanner"
-                  className="inline-flex items-center space-x-1 text-xs font-semibold px-2.5 py-1.5 rounded-md bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 transition-colors"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  <span>Scanner</span>
-                </Link>
-              )}
-
-              {/* Admin Console */}
-              {isAdmin && (
-                <Link
-                  to="/admin/dashboard"
-                  className="inline-flex items-center space-x-1 text-xs font-semibold px-2.5 py-1.5 rounded-md bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-200 transition-colors"
-                >
-                  <Shield className="w-3.5 h-3.5 text-amber-700" />
-                  <span>Admin</span>
-                </Link>
-              )}
-
-              {/* User Dropdown / Sign out */}
-              <div className="flex items-center space-x-2 pl-2">
-                <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2 py-1 rounded">
-                  {user?.fullName?.split(' ')[0]} ({user?.role})
-                </span>
+              {/* Compact Profile & Workspace Dropdown */}
+              <div className="relative" ref={accountMenuRef}>
                 <button
-                  onClick={handleLogout}
-                  title="Logout"
-                  className="p-1.5 text-slate-500 hover:text-academic-error hover:bg-red-50 rounded-md transition-colors"
+                  type="button"
+                  onClick={() => setAccountMenuOpen((prev) => !prev)}
+                  aria-expanded={accountMenuOpen}
+                  aria-haspopup="menu"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors"
                 >
-                  <LogOut className="w-4 h-4" />
+                  <span className="w-5 h-5 rounded-full bg-academic-navy text-white flex items-center justify-center text-[10px] font-bold">
+                    {user?.fullName?.charAt(0)?.toUpperCase() || 'U'}
+                  </span>
+                  <span className="max-w-[90px] truncate">{user?.fullName?.split(' ')[0]}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                 </button>
+
+                {accountMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-56 rounded-xl bg-white border border-slate-200 shadow-lg py-1.5 z-50 text-xs"
+                  >
+                    <div className="px-3.5 py-2 border-b border-slate-100">
+                      <div className="font-bold text-slate-900 truncate">{user?.fullName}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{user?.email}</div>
+                    </div>
+
+                    <div className="py-1 border-b border-slate-100">
+                      <div className="px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Workspaces
+                      </div>
+                      <Link
+                        to="/student/dashboard"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="flex items-center gap-2 px-3.5 py-1.5 text-slate-700 hover:bg-slate-50 font-medium"
+                      >
+                        <LayoutDashboard className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Student Portal</span>
+                      </Link>
+                      {isOrganizer && (
+                        <Link
+                          to="/organizer/dashboard"
+                          onClick={() => setAccountMenuOpen(false)}
+                          className="flex items-center gap-2 px-3.5 py-1.5 text-academic-blue hover:bg-blue-50 font-semibold"
+                        >
+                          <PlusCircle className="w-3.5 h-3.5" />
+                          <span>Organizer Studio</span>
+                        </Link>
+                      )}
+                      {isClubHead && !isAdmin && (
+                        <Link
+                          to="/club-head/dashboard"
+                          onClick={() => setAccountMenuOpen(false)}
+                          className="flex items-center gap-2 px-3.5 py-1.5 text-academic-indigo hover:bg-indigo-50 font-semibold"
+                        >
+                          <Shield className="w-3.5 h-3.5" />
+                          <span>Club Head Hub</span>
+                        </Link>
+                      )}
+                      {isScannerAuthorized && !isOrganizer && (
+                        <Link
+                          to="/organizer/scanner"
+                          onClick={() => setAccountMenuOpen(false)}
+                          className="flex items-center gap-2 px-3.5 py-1.5 text-emerald-700 hover:bg-emerald-50 font-semibold"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                          <span>Gate Scanner</span>
+                        </Link>
+                      )}
+                      {isAdmin && (
+                        <Link
+                          to="/admin/dashboard"
+                          onClick={() => setAccountMenuOpen(false)}
+                          className="flex items-center gap-2 px-3.5 py-1.5 text-amber-800 hover:bg-amber-50 font-semibold"
+                        >
+                          <Shield className="w-3.5 h-3.5" />
+                          <span>Admin Console</span>
+                        </Link>
+                      )}
+                    </div>
+
+                    <div className="py-1 border-b border-slate-100">
+                      <Link
+                        to="/student/tickets"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="flex items-center gap-2 px-3.5 py-1.5 text-slate-700 hover:bg-slate-50"
+                      >
+                        <Ticket className="w-3.5 h-3.5 text-slate-400" />
+                        <span>My Tickets &amp; Passes</span>
+                      </Link>
+                      <Link
+                        to="/student/profile"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="flex items-center gap-2 px-3.5 py-1.5 text-slate-700 hover:bg-slate-50"
+                      >
+                        <User className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Profile Settings</span>
+                      </Link>
+                    </div>
+
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          handleLogout();
+                        }}
+                        className="w-full flex items-center gap-2 px-3.5 py-1.5 text-academic-error hover:bg-red-50 font-semibold text-left"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Sign Out</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           ) : (

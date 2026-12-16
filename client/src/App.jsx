@@ -8,6 +8,7 @@ import { DashboardLayout } from './components/layout/DashboardLayout.jsx';
 import { ProtectedRoute } from './components/common/ProtectedRoute.jsx';
 import { GuestRoute } from './components/common/GuestRoute.jsx';
 import { ErrorBoundary } from './components/common/ErrorBoundary.jsx';
+import { ToastProvider } from './components/common/Toast.jsx';
 
 // Core Public Pages (eagerly loaded for instant initial render)
 import { HomePage } from './pages/public/HomePage.jsx';
@@ -81,6 +82,7 @@ function App() {
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <ConfigProvider>
         <AuthProvider>
+          <ToastProvider>
           <Suspense fallback={<RouteFallback />}>
           <Routes>
             {/* Public Website Routes */}
@@ -220,6 +222,7 @@ function App() {
             <Route path="*" element={<PublicLayout><NotFoundPage /></PublicLayout>} />
           </Routes>
           </Suspense>
+          </ToastProvider>
         </AuthProvider>
       </ConfigProvider>
     </BrowserRouter>

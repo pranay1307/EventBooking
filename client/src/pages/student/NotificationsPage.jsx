@@ -2,10 +2,12 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell, CheckCheck, CheckCircle2, ArrowRight, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import api from '../../services/api.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 
 export const NotificationsPage = () => {
+  const { setUnreadCount: setGlobalUnreadCount } = useAuth();
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
@@ -22,7 +24,9 @@ export const NotificationsPage = () => {
     try {
       const { data } = await api.get(`/notifications?page=${targetPage}&limit=15&filter=${targetFilter}`);
       setNotifications(data.data?.notifications || []);
-      setUnreadCount(data.data?.unreadCount ?? 0);
+      const nextUnread = data.data?.unreadCount ?? 0;
+      setUnreadCount(nextUnread);
+      setGlobalUnreadCount(nextUnread);
       setTotalCount(data.data?.totalCount ?? (data.data?.notifications?.length || 0));
       setPagination(data.data?.pagination || { currentPage: targetPage, totalPages: 1, totalItems: 0 });
     } catch (err) {
@@ -49,7 +53,11 @@ export const NotificationsPage = () => {
       } else {
         setNotifications((prev) => prev.map((n) => (n._id === id ? { ...n, isRead: true } : n)));
       }
-      setUnreadCount((prev) => Math.max(0, prev - 1));
+      setUnreadCount((prev) => {
+        const next = Math.max(0, prev - 1);
+        setGlobalUnreadCount(next);
+        return next;
+      });
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to update notification status.');
     }
@@ -61,6 +69,7 @@ export const NotificationsPage = () => {
     setError('');
     try {
       await api.patch('/notifications/read-all');
+      setGlobalUnreadCount(0);
       await fetchNotifications(1, filter);
       setPage(1);
     } catch (err) {

@@ -22,7 +22,7 @@ import {
 import { useAuth } from '../../context/AuthContext.jsx';
 
 export const DashboardLayout = () => {
-  const { user, isOrganizer, isClubHead, isScannerAuthorized, isAdmin, logout } = useAuth();
+  const { user, isOrganizer, isClubHead, isScannerAuthorized, isAdmin, unreadCount, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -236,7 +236,12 @@ export const DashboardLayout = () => {
                   }`}
                 >
                   <Icon className="w-4 h-4 flex-shrink-0" />
-                  <span>{item.name}</span>
+                  <span className="flex-1">{item.name}</span>
+                  {item.path === '/notifications' && unreadCount > 0 && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold leading-none rounded-full bg-red-600 text-white">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
                 </Link>
               );
             })}

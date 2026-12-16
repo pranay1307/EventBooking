@@ -6,6 +6,7 @@ import { useCampusConfig } from '../../context/ConfigContext.jsx';
 import { Badge } from '../../components/common/Badge.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { useToast } from '../../components/common/Toast.jsx';
 import { EligibilityCriteriaEditor } from '../../components/events/EligibilityCriteriaEditor.jsx';
 
 const toLocalDatetimeInput = (iso) => {
@@ -18,6 +19,7 @@ const toLocalDatetimeInput = (iso) => {
 
 export const ManageEventsPage = () => {
   const { campusConfig } = useCampusConfig();
+  const { showToast } = useToast();
   const [events, setEvents] = useState([]);
   const [venues, setVenues] = useState([]);
   const [scopeFilter, setScopeFilter] = useState('ALL');
@@ -120,12 +122,20 @@ export const ManageEventsPage = () => {
     setActionLoading(true);
     try {
       const { data } = await api.post(`/events/${selectedEvent._id}/announcements`, announcementData);
-      setFeedbackBanner(data.message || 'Announcement dispatched.');
+      const failedEmails = data?.emailSummary?.failed || 0;
+      if (failedEmails > 0) {
+        showToast(
+          `Announcement sent in-app, but ${failedEmails} email(s) failed to deliver.`,
+          'warning'
+        );
+      } else {
+        showToast('Announcement sent successfully. Participants have been notified.', 'success');
+      }
       setAnnouncementData({ title: '', message: '' });
       const histRes = await api.get(`/events/${selectedEvent._id}/announcements`);
       setAnnouncementHistory(histRes.data?.data?.announcements || []);
     } catch (err) {
-      setFeedbackBanner(err.response?.data?.message || 'Failed to broadcast announcement.');
+      showToast(err.response?.data?.message || 'Failed to broadcast announcement.', 'error');
     } finally {
       setActionLoading(false);
     }

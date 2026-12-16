@@ -5,7 +5,7 @@ import api from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 export const StudentDashboard = () => {
-  const { user } = useAuth();
+  const { user, setUnreadCount: setGlobalUnreadCount } = useAuth();
   const [passes, setPasses] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -24,7 +24,9 @@ export const StudentDashboard = () => {
       ]);
       setPasses(passesRes.data?.data || []);
       setNotifications(notifRes.data?.data?.notifications || []);
-      setUnreadCount(notifRes.data?.data?.unreadCount || 0);
+      const nextUnread = notifRes.data?.data?.unreadCount || 0;
+      setUnreadCount(nextUnread);
+      setGlobalUnreadCount(nextUnread);
       setPendingInvites(invitesRes.data?.data || []);
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to load dashboard records.');
@@ -41,7 +43,11 @@ export const StudentDashboard = () => {
     try {
       await api.patch(`/notifications/${notifId}/read`);
       setNotifications((prev) => prev.map((n) => (n._id === notifId ? { ...n, isRead: true } : n)));
-      setUnreadCount((prev) => Math.max(0, prev - 1));
+      setUnreadCount((prev) => {
+        const next = Math.max(0, prev - 1);
+        setGlobalUnreadCount(next);
+        return next;
+      });
     } catch {
       // Non-critical
     }
@@ -52,6 +58,7 @@ export const StudentDashboard = () => {
       await api.patch('/notifications/read-all');
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
       setUnreadCount(0);
+      setGlobalUnreadCount(0);
     } catch {
       // Non-critical
     }
