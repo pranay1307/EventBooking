@@ -1,4 +1,4 @@
-﻿# EventNest
+# EventNest
 
 A centralized campus event management system built using the MERN stack. EventNest brings event discovery, registrations, venue scheduling, digital tickets and attendance management into a single web application.
 
@@ -105,12 +105,12 @@ Do not run seed commands against an existing institutional database without revi
 Open two terminals at the project root:
 
 ```bash
-# Terminal 1 â€” backend
+# Terminal 1 — backend
 npm run server
 ```
 
 ```bash
-# Terminal 2 â€” frontend
+# Terminal 2 — frontend
 npm run client
 ```
 
@@ -142,14 +142,14 @@ npm --prefix server run verify:cloudinary
 
 ```text
 EventNest/
-â”œâ”€â”€ .github/          # GitHub Actions workflows
-â”œâ”€â”€ client/           # React frontend
-â”œâ”€â”€ server/           # Express API, models, services and tests
-â”œâ”€â”€ docs/             # Technical documentation
-â”œâ”€â”€ .gitignore
-â”œâ”€â”€ package.json
-â”œâ”€â”€ package-lock.json
-â””â”€â”€ README.md
+├── .github/          # GitHub Actions workflows
+├── client/           # React frontend
+├── server/           # Express API, models, services and tests
+├── docs/             # Technical documentation
+├── .gitignore
+├── package.json
+├── package-lock.json
+└── README.md
 ```
 
 ## Deployment
@@ -176,4 +176,4 @@ See the [Deployment Guide](docs/DEPLOYMENT_GUIDE.md) for configuration details.
 ## Author
 
 **Pranay Maheshwari**
-Master of Computer Applications (MCA) â€” KIET Group of Institutions
+Master of Computer Applications (MCA) — KIET Group of Institutions
