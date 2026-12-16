@@ -4,7 +4,7 @@ import api from '../services/api.js';
 const ConfigContext = createContext(null);
 
 const INITIAL_SHELL_CONFIG = {
-  campusName: 'Campus Event Portal',
+  campusName: 'KIET Group of Institutions',
   campusTagline: 'Centralized Campus Event Management Platform',
   locationLabel: '',
   allowedEmailDomains: [],

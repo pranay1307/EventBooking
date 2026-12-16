@@ -52,3 +52,11 @@
 | **QA-040** | Automated regression testing on isolated DB | Added `08_qa_final_corrections.test.js` | **Implemented and verified** | `test:unit` **21/21 PASS** (`5` suites); `test:integration` **12/12 PASS** (`8` suites) on `eventnext_integration_test` |
 | **QA-041** | Deprecated Mongoose `new: true` warnings | Replaced all 17 `new: true` options with `returnDocument: 'after'` | **Implemented and verified** | Zero `new: true` warnings during `test:integration` (`12/12` PASS) |
 | **QA-042** | Organization type (`CLUB` -> `SOCIETY`) persistence | `clubController.js` `updateClub` omitted `organizationType` | **Implemented and verified** | Persists & filters `CLUB`/`SOCIETY`/`TEMPORARY_TEAM`; `08_qa_final_corrections.test.js` **PASS** |
+
+
+---
+
+## Targeted Fix Addendum (2026-12-16)
+- **Organizer Event Scope Filters (`ManageEventsPage.jsx`):** Fixed URL search param allowlist mismatch (`MY_EVENTS` → `MY`, `CLUB_EVENTS` → `CLUB`, `ASSIGNED_EVENTS` → `ASSIGNED`) so all five tabs (`ALL`, `MY`, `CLUB`, `ASSIGNED`, `HISTORICAL`) synchronize URL state, active tab highlight, and `GET /api/v1/events/my-events?scope=...` requests across refresh.
+- **Amendment History Modal (`ManageEventsPage.jsx`):** Replaced raw property names (`maxCapacity`, `startDate`, `endDate`, etc.) with readable labels and formatted stored `previousValues` → `proposedChanges` (plus IST timestamps, venue names, and rejection remarks) without fabricating missing historical values.
+- **Institutional Branding (`ConfigContext.jsx`):** Updated initial shell `campusName` to `KIET Group of Institutions` while preserving database `CampusConfig`.
