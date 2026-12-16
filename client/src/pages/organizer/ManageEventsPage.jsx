@@ -28,6 +28,7 @@ export const ManageEventsPage = () => {
 
   // Amendment modal (QA-033)
   const [amendmentModalOpen, setAmendmentModalOpen] = useState(false);
+  const [amendmentHistoryModalEvent, setAmendmentHistoryModalEvent] = useState(null);
   const [amendmentEvent, setAmendmentEvent] = useState(null);
   const [amendmentForm, setAmendmentForm] = useState({
     title: '',
@@ -321,6 +322,21 @@ export const ManageEventsPage = () => {
                   </div>
                 )}
 
+                {evt.pendingAmendment?.status === 'PENDING' && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center justify-between gap-2">
+                    <span>
+                      <strong>Amendment Pending Review:</strong> Submitted changes are awaiting Admin approval. Your original published event remains active.
+                    </span>
+                  </div>
+                )}
+
+                {evt.pendingAmendment?.status === 'REJECTED' && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+                    <strong>Last Amendment Rejected:</strong>{' '}
+                    {evt.pendingAmendment.adminRemarks || 'No remarks provided.'}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-100">
                   <div>
                     <span className="text-slate-400 block text-[10px] uppercase font-bold">Event Capacity</span>
@@ -391,16 +407,24 @@ export const ManageEventsPage = () => {
                           <span>Analytics</span>
                         </button>
 
-                        {effStatus === 'APPROVED' && (
+                        {effStatus === 'APPROVED' && evt.pendingAmendment?.status !== 'PENDING' && (
                           <button
                             type="button"
                             onClick={() => handleOpenAmendmentModal(evt)}
                             className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold hover:bg-indigo-100 inline-flex items-center space-x-1"
                           >
                             <FileEdit className="w-3.5 h-3.5" />
-                            <span>
-                              {evt.pendingAmendment?.status === 'PENDING' ? 'Update Amendment' : 'Request Amendment'}
-                            </span>
+                            <span>Request Amendment</span>
+                          </button>
+                        )}
+
+                        {((evt.amendmentHistory?.length > 0) || evt.pendingAmendment?.status === 'REJECTED') && (
+                          <button
+                            type="button"
+                            onClick={() => setAmendmentHistoryModalEvent(evt)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200 inline-flex items-center space-x-1"
+                          >
+                            <span>Amendment History ({evt.amendmentHistory?.length || 1})</span>
                           </button>
                         )}
                       </>
@@ -753,6 +777,55 @@ export const ManageEventsPage = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Amendment History Modal */}
+      <Modal
+        isOpen={Boolean(amendmentHistoryModalEvent)}
+        onClose={() => setAmendmentHistoryModalEvent(null)}
+        title={`Amendment History: ${amendmentHistoryModalEvent?.title || ''}`}
+      >
+        <div className="space-y-3 text-xs">
+          {(amendmentHistoryModalEvent?.amendmentHistory || []).length === 0 ? (
+            <p className="text-slate-500">
+              {amendmentHistoryModalEvent?.pendingAmendment?.status === 'REJECTED'
+                ? `Last amendment rejected: ${amendmentHistoryModalEvent.pendingAmendment.adminRemarks || 'No remarks.'}`
+                : 'No amendment history recorded.'}
+            </p>
+          ) : (
+            [...(amendmentHistoryModalEvent.amendmentHistory || [])].reverse().map((entry, idx) => (
+              <div key={entry._id || idx} className="p-3 rounded-lg border border-slate-200 bg-slate-50 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant={entry.status === 'APPROVED' ? 'success' : entry.status === 'REJECTED' ? 'danger' : 'warning'}>
+                    {entry.status}
+                  </Badge>
+                  <span className="text-[11px] text-slate-500">
+                    {entry.submittedAt ? new Date(entry.submittedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : ''}
+                  </span>
+                </div>
+                {entry.adminRemarks && (
+                  <p className="text-slate-700">
+                    <strong>Remarks:</strong> {entry.adminRemarks}
+                  </p>
+                )}
+                {entry.proposedChanges && (
+                  <div className="text-[11px] text-slate-600">
+                    <strong>Changed fields:</strong> {Object.keys(entry.proposedChanges).join(', ')}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              onClick={() => setAmendmentHistoryModalEvent(null)}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

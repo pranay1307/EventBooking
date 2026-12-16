@@ -807,16 +807,32 @@ export const getAuditLogs = catchAsync(async (req, res) => {
  * QA-033: List approved events with pending amendments for Admin review
  */
 export const getPendingAmendments = catchAsync(async (req, res) => {
-  const events = await Event.find({ 'pendingAmendment.status': 'PENDING' })
-    .populate('venueRef', 'name block capacity')
-    .populate('clubRef', 'name logoUrl organizationType')
-    .populate('organizerRef', 'fullName email department')
-    .populate('pendingAmendment.submittedBy', 'fullName email')
-    .sort({ 'pendingAmendment.submittedAt': -1 });
+  const [events, venues] = await Promise.all([
+    Event.find({ 'pendingAmendment.status': 'PENDING' })
+      .populate('venueRef', 'name block capacity')
+      .populate('clubRef', 'name logoUrl organizationType')
+      .populate('organizerRef', 'fullName email department')
+      .populate('pendingAmendment.submittedBy', 'fullName email')
+      .sort({ 'pendingAmendment.submittedAt': -1 })
+      .lean(),
+    Venue.find({}).select('name block').lean()
+  ]);
+
+  const venueMap = new Map(venues.map((v) => [String(v._id), `${v.name}${v.block ? ` (${v.block})` : ''}`]));
+  const enriched = events.map((evt) => {
+    const proposedVenueId = evt.pendingAmendment?.data?.venueRef;
+    return {
+      ...evt,
+      pendingAmendment: {
+        ...evt.pendingAmendment,
+        proposedVenueName: proposedVenueId ? (venueMap.get(String(proposedVenueId)) || String(proposedVenueId)) : undefined
+      }
+    };
+  });
 
   res.status(200).json({
     success: true,
-    data: events
+    data: enriched
   });
 });
 
@@ -851,6 +867,24 @@ export const reviewAmendment = catchAsync(async (req, res, next) => {
       if (decision === 'REJECT') {
         event.pendingAmendment.status = 'REJECTED';
         event.pendingAmendment.adminRemarks = String(remarks).trim();
+        const pendingEntry = [...(event.amendmentHistory || [])].reverse().find((h) => h.status === 'PENDING');
+        if (pendingEntry) {
+          pendingEntry.status = 'REJECTED';
+          pendingEntry.reviewedBy = req.user._id;
+          pendingEntry.reviewedAt = new Date();
+          pendingEntry.adminRemarks = String(remarks).trim();
+        } else {
+          event.amendmentHistory = event.amendmentHistory || [];
+          event.amendmentHistory.push({
+            proposedChanges: proposed,
+            status: 'REJECTED',
+            submittedBy: event.pendingAmendment.submittedBy,
+            submittedAt: event.pendingAmendment.submittedAt,
+            reviewedBy: req.user._id,
+            reviewedAt: new Date(),
+            adminRemarks: String(remarks).trim()
+          });
+        }
         await event.save({ session });
 
         await ApprovalLog.create(
@@ -933,6 +967,24 @@ export const reviewAmendment = catchAsync(async (req, res, next) => {
 
       for (const [k, v] of Object.entries(proposed)) {
         event[k] = v;
+      }
+      const pendingEntry = [...(event.amendmentHistory || [])].reverse().find((h) => h.status === 'PENDING');
+      if (pendingEntry) {
+        pendingEntry.status = 'APPROVED';
+        pendingEntry.reviewedBy = req.user._id;
+        pendingEntry.reviewedAt = new Date();
+        pendingEntry.adminRemarks = remarks ? String(remarks).trim() : '';
+      } else {
+        event.amendmentHistory = event.amendmentHistory || [];
+        event.amendmentHistory.push({
+          proposedChanges: proposed,
+          status: 'APPROVED',
+          submittedBy: event.pendingAmendment.submittedBy,
+          submittedAt: event.pendingAmendment.submittedAt,
+          reviewedBy: req.user._id,
+          reviewedAt: new Date(),
+          adminRemarks: remarks ? String(remarks).trim() : ''
+        });
       }
       event.pendingAmendment = {
         status: 'NONE',

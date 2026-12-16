@@ -168,7 +168,19 @@ const eventSchema = new mongoose.Schema(
         trim: true,
         default: ''
       }
-    }
+    },
+    amendmentHistory: [
+      {
+        proposedChanges: { type: mongoose.Schema.Types.Mixed, default: {} },
+        previousValues: { type: mongoose.Schema.Types.Mixed, default: {} },
+        status: { type: String, enum: ['PENDING', 'APPROVED', 'REJECTED'], required: true },
+        submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        submittedAt: { type: Date, default: Date.now },
+        reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        reviewedAt: { type: Date },
+        adminRemarks: { type: String, trim: true, default: '' }
+      }
+    ]
   },
   {
     timestamps: true

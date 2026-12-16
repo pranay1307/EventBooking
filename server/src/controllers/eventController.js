@@ -862,6 +862,9 @@ export const submitAmendment = catchAsync(async (req, res, next) => {
   if (event.endDate && new Date(event.endDate) < new Date()) {
     return next(new AppError('Completed events cannot be amended.', 400));
   }
+  if (event.pendingAmendment?.status === 'PENDING') {
+    return next(new AppError('An amendment is already pending administrative review for this event.', 409));
+  }
 
   const materialFields = [
     'title',
@@ -932,13 +935,52 @@ export const submitAmendment = catchAsync(async (req, res, next) => {
     venue
   });
 
+  const normalizeForCompare = (field, val) => {
+    if (val === undefined || val === null) return '';
+    if (field === 'venueRef') return String(val._id || val);
+    if (['startDate', 'endDate', 'registrationDeadline'].includes(field)) {
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? String(val) : d.toISOString();
+    }
+    if (field === 'eligibilityCriteria') {
+      return JSON.stringify({
+        allowedCourses: [...(val.allowedCourses || [])].sort(),
+        allowedDepartments: [...(val.allowedDepartments || [])].sort(),
+        allowedYears: [...(val.allowedYears || [])].map(Number).sort((a, b) => a - b)
+      });
+    }
+    if (Array.isArray(val)) return JSON.stringify(val);
+    return String(val).trim();
+  };
+
+  const changedProposedData = {};
+  const previousValues = {};
+  for (const [field, val] of Object.entries(proposedData)) {
+    if (normalizeForCompare(field, val) !== normalizeForCompare(field, event[field])) {
+      changedProposedData[field] = val;
+      previousValues[field] = event[field]?._id ? String(event[field]._id) : event[field];
+    }
+  }
+
+  if (Object.keys(changedProposedData).length === 0) {
+    return next(new AppError('No actual changes detected compared to the published event.', 400));
+  }
+
   event.pendingAmendment = {
     status: 'PENDING',
-    data: proposedData,
+    data: changedProposedData,
     submittedBy: req.user._id,
     submittedAt: new Date(),
     adminRemarks: ''
   };
+  event.amendmentHistory = event.amendmentHistory || [];
+  event.amendmentHistory.push({
+    proposedChanges: changedProposedData,
+    previousValues,
+    status: 'PENDING',
+    submittedBy: req.user._id,
+    submittedAt: new Date()
+  });
 
   await event.save();
 

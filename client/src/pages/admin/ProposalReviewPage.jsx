@@ -238,7 +238,7 @@ export const ProposalReviewPage = () => {
                         icon={CheckCircle}
                         onClick={() => handleOpenActionModal(proposal, 'APPROVED')}
                       >
-                        Approve
+                        {statusFilter === 'AMENDMENTS' ? 'Approve Amendment' : 'Approve'}
                       </Button>
                       <Button
                         size="sm"
@@ -246,7 +246,7 @@ export const ProposalReviewPage = () => {
                         icon={XCircle}
                         onClick={() => handleOpenActionModal(proposal, 'REJECTED')}
                       >
-                        Reject
+                        {statusFilter === 'AMENDMENTS' ? 'Reject Amendment' : 'Reject'}
                       </Button>
                     </>
                   )}
@@ -437,17 +437,17 @@ export const ProposalReviewPage = () => {
                   <div className="flex flex-wrap gap-1 mt-1">
                     {inspectingProposal.eligibilityCriteria.allowedCourses?.map((c) => (
                       <span key={c} className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-semibold">
-                        {c}
+                        Program: {c}
                       </span>
                     ))}
                     {inspectingProposal.eligibilityCriteria.allowedDepartments?.map((d) => (
                       <span key={d} className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
-                        {d}
+                        Department: {d}
                       </span>
                     ))}
                     {inspectingProposal.eligibilityCriteria.allowedYears?.map((y) => (
                       <span key={y} className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
-                        Year {y}
+                        Year: {y}
                       </span>
                     ))}
                   </div>
@@ -486,26 +486,90 @@ export const ProposalReviewPage = () => {
               </div>
             )}
 
-            {inspectingProposal.pendingAmendment?.status === 'PENDING' && inspectingProposal.pendingAmendment?.data && (
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
-                <h4 className="font-bold text-amber-900">Proposed Amendment (Original vs. Proposed)</h4>
-                <div className="space-y-1.5">
-                  {Object.entries(inspectingProposal.pendingAmendment.data).map(([field, val]) => (
-                    <div key={field} className="text-[11px] bg-white/80 p-2 rounded border border-amber-200/70">
-                      <span className="font-bold text-slate-800 block">{field}</span>
-                      <span className="text-slate-500 line-through mr-2">
-                        {typeof inspectingProposal[field] === 'object'
-                          ? JSON.stringify(inspectingProposal[field])
-                          : String(inspectingProposal[field] ?? '—')}
-                      </span>
-                      <span className="text-emerald-800 font-semibold">
-                        &rarr; {typeof val === 'object' ? JSON.stringify(val) : String(val)}
-                      </span>
-                    </div>
-                  ))}
+            {inspectingProposal.pendingAmendment?.status === 'PENDING' && inspectingProposal.pendingAmendment?.data && (() => {
+              const FIELD_LABELS = {
+                title: 'Event Title',
+                description: 'Description',
+                category: 'Category',
+                startDate: 'Start Date & Time (IST)',
+                endDate: 'End Date & Time (IST)',
+                registrationDeadline: 'Registration Cutoff (IST)',
+                venueRef: 'Venue',
+                maxCapacity: 'Maximum Capacity',
+                eligibility: 'Eligibility Summary',
+                eligibilityCriteria: 'Structured Academic Eligibility',
+                tags: 'Tags',
+                facultyCoordinatorName: 'Faculty Coordinator',
+                facultyCoordinatorPhone: 'Faculty Phone'
+              };
+              const formatIST = (val) => {
+                const d = new Date(val);
+                if (Number.isNaN(d.getTime())) return String(val ?? '—');
+                return `${d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })} IST`;
+              };
+              const formatCriteria = (c) => {
+                if (!c || typeof c !== 'object') return 'Open to all';
+                const parts = [];
+                if (c.allowedCourses?.length) parts.push(`Programs: ${c.allowedCourses.join(', ')}`);
+                if (c.allowedDepartments?.length) parts.push(`Departments: ${c.allowedDepartments.join(', ')}`);
+                if (c.allowedYears?.length) parts.push(`Years: ${c.allowedYears.join(', ')}`);
+                return parts.length ? parts.join(' | ') : 'Open to all';
+              };
+              const normalizeField = (field, val, isProposed = false) => {
+                if (field === 'venueRef') {
+                  if (isProposed) return inspectingProposal.pendingAmendment?.proposedVenueName || String(val?._id || val || '—');
+                  return val?.name ? `${val.name}${val.block ? ` (${val.block})` : ''}` : String(val?._id || val || '—');
+                }
+                if (['startDate', 'endDate', 'registrationDeadline'].includes(field)) return formatIST(val);
+                if (field === 'eligibilityCriteria') return formatCriteria(val);
+                if (Array.isArray(val)) return val.join(', ') || '—';
+                return String(val ?? '—');
+              };
+              const changedEntries = Object.entries(inspectingProposal.pendingAmendment.data).filter(([field, val]) => {
+                if (field === 'venueRef') {
+                  const origId = String(inspectingProposal.venueRef?._id || inspectingProposal.venueRef || '');
+                  const propId = String(val?._id || val || '');
+                  return origId !== propId;
+                }
+                if (['startDate', 'endDate', 'registrationDeadline'].includes(field)) {
+                  return new Date(inspectingProposal[field]).getTime() !== new Date(val).getTime();
+                }
+                if (field === 'eligibilityCriteria') {
+                  return formatCriteria(inspectingProposal[field]) !== formatCriteria(val);
+                }
+                return String(inspectingProposal[field] ?? '') !== String(val ?? '');
+              });
+
+              return (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
+                  <div>
+                    <h4 className="font-bold text-amber-900">Proposed Amendment (Original vs. Proposed)</h4>
+                    <p className="text-[11px] text-amber-800 mt-0.5">
+                      The original approved event remains published until you approve this amendment.
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    {changedEntries.length === 0 ? (
+                      <p className="text-xs text-slate-600 italic">No material field differences detected.</p>
+                    ) : (
+                      changedEntries.map(([field, val]) => (
+                        <div key={field} className="text-[11px] bg-white/90 p-2.5 rounded-lg border border-amber-200/80 space-y-1">
+                          <span className="font-bold text-slate-800 block">{FIELD_LABELS[field] || field}</span>
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+                            <span className="text-slate-500 line-through">
+                              {normalizeField(field, inspectingProposal[field], false)}
+                            </span>
+                            <span className="text-emerald-800 font-semibold">
+                              &rarr; {normalizeField(field, val, true)}
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="flex justify-end pt-2">
               <Button variant="outline" size="sm" onClick={() => setInspectingProposal(null)}>

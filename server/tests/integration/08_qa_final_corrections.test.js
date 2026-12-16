@@ -539,5 +539,49 @@ describe('API Integration: Master QA Final Corrections (Stages 1-5)', () => {
     const filterCellRes = await studentClient.get('/clubs?type=DEPARTMENT_CELL');
     assert.equal(filterCellRes.status, 200);
     assert.ok(filterCellRes.data.data.some((c) => c.name === 'MCA Student Cell'));
+
+    // Stage 3 (QA-033): Amendment history, duplicate pending prevention, rejection + re-submission
+    const orgClient = await loginAs('s1org@kiet.edu', 'Password@123');
+    const amend1Res = await orgClient.post(`/events/${mcaEvent._id}/amendment`, {
+      maxCapacity: 50
+    });
+    assert.equal(amend1Res.status, 200);
+
+    // Simultaneous pending amendment blocked with 409
+    const dupAmendRes = await orgClient.post(`/events/${mcaEvent._id}/amendment`, {
+      maxCapacity: 55
+    });
+    assert.equal(dupAmendRes.status, 409);
+
+    // Admin rejects first amendment
+    const rejectAmendRes = await adminClient.patch(`/admin/events/${mcaEvent._id}/amendment`, {
+      decision: 'REJECT',
+      remarks: 'Insufficient justification for 50 seats'
+    });
+    assert.equal(rejectAmendRes.status, 200);
+    assert.equal(rejectAmendRes.data.data.pendingAmendment.status, 'REJECTED');
+    assert.equal(rejectAmendRes.data.data.amendmentHistory.length, 1);
+    assert.equal(rejectAmendRes.data.data.amendmentHistory[0].status, 'REJECTED');
+
+    // Organizer submits second amendment -> no-op rejected (400), actual change succeeds (200)
+    const noopAmendRes = await orgClient.post(`/events/${mcaEvent._id}/amendment`, {
+      maxCapacity: 40
+    });
+    assert.equal(noopAmendRes.status, 400);
+
+    const amend2Res = await orgClient.post(`/events/${mcaEvent._id}/amendment`, {
+      maxCapacity: 45
+    });
+    assert.equal(amend2Res.status, 200);
+
+    const approve2Res = await adminClient.patch(`/admin/events/${mcaEvent._id}/amendment`, {
+      decision: 'APPROVE',
+      remarks: '45 seats approved'
+    });
+    assert.equal(approve2Res.status, 200);
+    assert.equal(approve2Res.data.data.maxCapacity, 45);
+    assert.equal(approve2Res.data.data.amendmentHistory.length, 2);
+    assert.equal(approve2Res.data.data.amendmentHistory[0].status, 'REJECTED');
+    assert.equal(approve2Res.data.data.amendmentHistory[1].status, 'APPROVED');
   });
 });
