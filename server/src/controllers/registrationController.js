@@ -111,7 +111,13 @@ export const registerForEvent = catchAsync(async (req, res, next) => {
       const criteria = event.eligibilityCriteria;
       if (criteria && req.user.role !== ROLES.ADMIN) {
         if (Array.isArray(criteria.allowedCourses) && criteria.allowedCourses.length > 0) {
-          if (!req.user.course || !criteria.allowedCourses.includes(req.user.course)) {
+          if (!req.user.course) {
+            throw new AppError(
+              `This event is restricted to: ${criteria.allowedCourses.join(', ')}. Please set your Program / Course in Profile Settings before registering.`,
+              403
+            );
+          }
+          if (!criteria.allowedCourses.includes(req.user.course)) {
             throw new AppError(
               `This event is restricted to students in: ${criteria.allowedCourses.join(', ')}.`,
               403

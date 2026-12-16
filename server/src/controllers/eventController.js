@@ -197,6 +197,67 @@ export const getEventById = catchAsync(async (req, res, next) => {
  * Create a new event proposal (Defaults to DRAFT or PENDING_APPROVAL)
  * Strictly enforces club membership & active status (GC-002) and media ownership (GC-001).
  */
+const normalizeAndValidateEligibilityCriteria = (rawCriteria, campusConfig) => {
+  if (!rawCriteria || typeof rawCriteria !== 'object') {
+    return { allowedCourses: [], allowedDepartments: [], allowedYears: [] };
+  }
+
+  const validCourses = new Set(campusConfig?.courses || []);
+  const validDepts = new Set((campusConfig?.departments || []).filter((d) => d !== 'Administration'));
+  const validYears = new Set((campusConfig?.academicYears || []).map(Number));
+
+  const allowedCourses = Array.isArray(rawCriteria.allowedCourses)
+    ? [...new Set(rawCriteria.allowedCourses.map((c) => String(c).trim()).filter(Boolean))]
+    : [];
+  const allowedDepartments = Array.isArray(rawCriteria.allowedDepartments)
+    ? [...new Set(rawCriteria.allowedDepartments.map((d) => String(d).trim()).filter(Boolean))]
+    : [];
+  const allowedYears = Array.isArray(rawCriteria.allowedYears)
+    ? [...new Set(rawCriteria.allowedYears.map(Number).filter((y) => Number.isInteger(y) && y > 0))].sort((a, b) => a - b)
+    : [];
+
+  for (const c of allowedCourses) {
+    if (validCourses.size > 0 && !validCourses.has(c)) {
+      throw new AppError(`Eligibility program/course "${c}" is not active in Campus Settings.`, 400);
+    }
+  }
+  for (const d of allowedDepartments) {
+    if (validDepts.size > 0 && !validDepts.has(d)) {
+      throw new AppError(`Eligibility department "${d}" is not active in Campus Settings.`, 400);
+    }
+  }
+  for (const y of allowedYears) {
+    if (validYears.size > 0 && !validYears.has(y)) {
+      throw new AppError(`Eligibility academic year "${y}" is not active in Campus Settings.`, 400);
+    }
+  }
+
+  return { allowedCourses, allowedDepartments, allowedYears };
+};
+
+const deriveEligibilitySummary = (explicitSummary, criteria) => {
+  const clean = typeof explicitSummary === 'string' ? explicitSummary.trim() : '';
+  const hasRestrictions =
+    criteria &&
+    ((criteria.allowedCourses?.length || 0) > 0 ||
+      (criteria.allowedDepartments?.length || 0) > 0 ||
+      (criteria.allowedYears?.length || 0) > 0);
+
+  if (clean && !/^open to all/i.test(clean)) {
+    return clean;
+  }
+
+  if (hasRestrictions) {
+    const parts = [];
+    if (criteria.allowedCourses?.length) parts.push(`Programs: ${criteria.allowedCourses.join(', ')}`);
+    if (criteria.allowedDepartments?.length) parts.push(`Departments: ${criteria.allowedDepartments.join(', ')}`);
+    if (criteria.allowedYears?.length) parts.push(`Years: ${criteria.allowedYears.map((y) => `Year ${y}`).join(', ')}`);
+    return `Restricted to ${parts.join(' · ')}`;
+  }
+
+  return clean || 'Open to all enrolled students';
+};
+
 export const createProposal = catchAsync(async (req, res, next) => {
   const {
     title,
@@ -218,6 +279,7 @@ export const createProposal = catchAsync(async (req, res, next) => {
     maxCapacity,
     tags,
     eligibility,
+    eligibilityCriteria,
     facultyCoordinatorName,
     facultyCoordinatorPhone,
     isDraft
@@ -293,6 +355,9 @@ export const createProposal = catchAsync(async (req, res, next) => {
     );
   }
 
+  const normalizedCriteria = normalizeAndValidateEligibilityCriteria(eligibilityCriteria, campusConfig);
+  const resolvedEligibilitySummary = deriveEligibilitySummary(eligibility, normalizedCriteria);
+
   const slug = generateSlug(title);
 
   // Never allow client payloads to arbitrarily assign organizerRef (GC-002)
@@ -316,7 +381,8 @@ export const createProposal = catchAsync(async (req, res, next) => {
     registrationDeadline: registrationDeadline || new Date(Date.now() + 6 * 24 * 3600000),
     maxCapacity: Number(maxCapacity) || Math.min(100, venue.capacity),
     tags: Array.isArray(tags) ? tags : [],
-    eligibility: eligibility?.trim() || 'Open to all enrolled students',
+    eligibility: resolvedEligibilitySummary,
+    eligibilityCriteria: normalizedCriteria,
     facultyCoordinatorName: facultyCoordinatorName?.trim() || '',
     facultyCoordinatorPhone: facultyCoordinatorPhone?.trim() || '',
     status: initialStatus
@@ -449,7 +515,7 @@ const applyProposalUpdates = async ({ event, body, user }) => {
   const allowedFields = [
     'title', 'description', 'category', 'department',
     'startDate', 'endDate', 'registrationDeadline', 'maxCapacity',
-    'tags', 'eligibility', 'eligibilityCriteria', 'facultyCoordinatorName', 'facultyCoordinatorPhone'
+    'tags', 'facultyCoordinatorName', 'facultyCoordinatorPhone'
   ];
 
   allowedFields.forEach((field) => {
@@ -457,6 +523,16 @@ const applyProposalUpdates = async ({ event, body, user }) => {
       event[field] = body[field];
     }
   });
+
+  if (body.eligibilityCriteria !== undefined) {
+    event.eligibilityCriteria = normalizeAndValidateEligibilityCriteria(body.eligibilityCriteria, campusConfig);
+  }
+  if (body.eligibility !== undefined || body.eligibilityCriteria !== undefined) {
+    event.eligibility = deriveEligibilitySummary(
+      body.eligibility !== undefined ? body.eligibility : event.eligibility,
+      event.eligibilityCriteria
+    );
+  }
   event.venueRef = venue._id;
 
   validateScheduleAndCapacity({
@@ -812,6 +888,20 @@ export const submitAmendment = catchAsync(async (req, res, next) => {
 
   if (Object.keys(proposedData).length === 0) {
     return next(new AppError('Please provide at least one field to amend.', 400));
+  }
+
+  if (proposedData.eligibilityCriteria !== undefined || proposedData.eligibility !== undefined) {
+    const campusConfig = await getOrCreateCampusConfig();
+    if (proposedData.eligibilityCriteria !== undefined) {
+      proposedData.eligibilityCriteria = normalizeAndValidateEligibilityCriteria(
+        proposedData.eligibilityCriteria,
+        campusConfig
+      );
+    }
+    proposedData.eligibility = deriveEligibilitySummary(
+      proposedData.eligibility !== undefined ? proposedData.eligibility : event.eligibility,
+      proposedData.eligibilityCriteria || event.eligibilityCriteria
+    );
   }
 
   const targetVenueId = proposedData.venueRef || event.venueRef;

@@ -7,6 +7,7 @@ import { Badge } from '../../components/common/Badge.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { ImageUpload } from '../../components/common/ImageUpload.jsx';
 import { GalleryUpload } from '../../components/common/GalleryUpload.jsx';
+import { EligibilityCriteriaEditor } from '../../components/events/EligibilityCriteriaEditor.jsx';
 
 const toLocalDatetimeInput = (iso) => {
   if (!iso) return '';
@@ -47,6 +48,11 @@ export const EditEventPage = () => {
     maxCapacity: '',
     tags: '',
     eligibility: '',
+    eligibilityCriteria: {
+      allowedCourses: [],
+      allowedDepartments: [],
+      allowedYears: []
+    },
     facultyCoordinatorName: '',
     facultyCoordinatorPhone: ''
   });
@@ -79,6 +85,11 @@ export const EditEventPage = () => {
           maxCapacity: evt.maxCapacity || '',
           tags: Array.isArray(evt.tags) ? evt.tags.join(', ') : '',
           eligibility: evt.eligibility || '',
+          eligibilityCriteria: {
+            allowedCourses: Array.isArray(evt.eligibilityCriteria?.allowedCourses) ? evt.eligibilityCriteria.allowedCourses : [],
+            allowedDepartments: Array.isArray(evt.eligibilityCriteria?.allowedDepartments) ? evt.eligibilityCriteria.allowedDepartments : [],
+            allowedYears: Array.isArray(evt.eligibilityCriteria?.allowedYears) ? evt.eligibilityCriteria.allowedYears : []
+          },
           facultyCoordinatorName: evt.facultyCoordinatorName || '',
           facultyCoordinatorPhone: evt.facultyCoordinatorPhone || ''
         });
@@ -471,6 +482,15 @@ export const EditEventPage = () => {
             />
           </div>
         </div>
+
+        <EligibilityCriteriaEditor
+          eligibility={formData.eligibility}
+          eligibilityCriteria={formData.eligibilityCriteria}
+          onEligibilityChange={(val) => setFormData((prev) => ({ ...prev, eligibility: val }))}
+          onCriteriaChange={(criteria) => setFormData((prev) => ({ ...prev, eligibilityCriteria: criteria }))}
+          campusConfig={campusConfig}
+          disabled={!isEditable}
+        />
 
         {isEditable ? (
           <div className="pt-4 border-t border-slate-100 flex flex-wrap justify-end gap-3">
