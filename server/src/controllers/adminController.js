@@ -155,7 +155,7 @@ export const reviewProposal = catchAsync(async (req, res, next) => {
         const updatedVenue = await Venue.findOneAndUpdate(
           { _id: venue._id, bookingVersion: venue.bookingVersion },
           { $inc: { bookingVersion: 1 } },
-          { session, new: true }
+          { session, returnDocument: 'after' }
         );
 
         if (!updatedVenue) {

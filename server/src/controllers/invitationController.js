@@ -319,7 +319,7 @@ export const acceptInvitation = catchAsync(async (req, res, next) => {
             invitedUserId: req.user._id
           }
         },
-        { session, new: true }
+        { session, returnDocument: 'after' }
       );
 
       if (!claimed) {
@@ -395,7 +395,7 @@ export const acceptInvitation = catchAsync(async (req, res, next) => {
           },
           $unset: { revokedAt: '', revokedBy: '' }
         },
-        { upsert: true, new: true, session }
+        { upsert: true, returnDocument: 'after', session }
       );
 
       // NOTE (GC-006): Do NOT overwrite req.user.role — keep Student capabilities intact!
@@ -466,7 +466,7 @@ export const declineInvitation = catchAsync(async (req, res, next) => {
         invitedUserId: req.user._id
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!updated) {
@@ -516,7 +516,7 @@ export const revokeInvitation = catchAsync(async (req, res, next) => {
         revokedBy: req.user._id
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!revoked) {

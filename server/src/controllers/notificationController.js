@@ -46,7 +46,7 @@ export const markAsRead = catchAsync(async (req, res, next) => {
   const notification = await Notification.findOneAndUpdate(
     { _id: id, recipientId: req.user._id },
     { isRead: true },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!notification) {

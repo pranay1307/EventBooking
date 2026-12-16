@@ -154,7 +154,7 @@ export const registerForEvent = catchAsync(async (req, res, next) => {
           registeredCount: { $lt: event.maxCapacity }
         },
         { $inc: { registeredCount: 1 } },
-        { session, new: true }
+        { session, returnDocument: 'after' }
       );
 
       if (!updatedEvent) {
@@ -281,7 +281,7 @@ export const cancelRegistration = catchAsync(async (req, res, next) => {
         {
           $set: { status: REGISTRATION_STATUS.CANCELLED }
         },
-        { session, new: true }
+        { session, returnDocument: 'after' }
       );
 
       if (!registration) {
@@ -583,7 +583,7 @@ export const scanQRCode = catchAsync(async (req, res, next) => {
         checkedInBy: req.user._id
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   ).populate('studentId', 'fullName universityRollNo department year section');
 
   if (!updatedRegistration) {
@@ -662,7 +662,7 @@ export const manualCheckIn = catchAsync(async (req, res, next) => {
         checkedInBy: req.user._id
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!checkedInRegistration) {

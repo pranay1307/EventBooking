@@ -333,7 +333,7 @@ export const verifyEmail = catchAsync(async (req, res, next) => {
         emailOtpChallengeId: user.emailOtpChallengeId
       },
       { $inc: { emailOtpAttempts: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('+emailOtpAttempts');
 
     const attempts = incremented?.emailOtpAttempts || (user.emailOtpAttempts || 0) + 1;
@@ -371,7 +371,7 @@ export const verifyEmail = catchAsync(async (req, res, next) => {
         emailOtpResendWindowStart: ''
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!verifiedUser) {
@@ -718,7 +718,7 @@ export const verifyPasswordResetOtp = catchAsync(async (req, res, next) => {
         passwordResetOtpChallengeId: user.passwordResetOtpChallengeId
       },
       { $inc: { passwordResetOtpAttempts: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('+passwordResetOtpAttempts');
 
     const attempts = incremented?.passwordResetOtpAttempts || (user.passwordResetOtpAttempts || 0) + 1;
@@ -759,7 +759,7 @@ export const verifyPasswordResetOtp = catchAsync(async (req, res, next) => {
         passwordResetOtpAttempts: ''
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!consumed) {
@@ -810,7 +810,7 @@ export const resetPassword = catchAsync(async (req, res, next) => {
         passwordResetAuthExpires: ''
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!user) {

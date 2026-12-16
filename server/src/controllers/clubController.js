@@ -371,7 +371,7 @@ export const appointClubHead = catchAsync(async (req, res, next) => {
       },
       $unset: { revokedAt: '', revokedBy: '' }
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   );
 
   await Notification.create({

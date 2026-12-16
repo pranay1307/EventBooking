@@ -72,7 +72,7 @@ export const rotateRefreshToken = async (oldRawToken, req) => {
         isRevoked: true
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!claimedSession) {
