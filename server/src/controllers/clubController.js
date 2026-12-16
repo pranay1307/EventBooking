@@ -202,7 +202,17 @@ export const createClub = catchAsync(async (req, res, next) => {
 export const updateClub = catchAsync(async (req, res, next) => {
   const club = req.club || (await authorizeClubManagement(req.user, req.params.id));
 
-  const { name, description, logoUrl, logoPublicId, facultyCoordinator, department, scope, validUntil } = req.body;
+  const {
+    name,
+    description,
+    logoUrl,
+    logoPublicId,
+    facultyCoordinator,
+    organizationType,
+    department,
+    scope,
+    validUntil
+  } = req.body;
 
   const oldPublicIds = [];
   if (logoPublicId !== undefined || logoUrl !== undefined) {
@@ -246,6 +256,19 @@ export const updateClub = catchAsync(async (req, res, next) => {
       }
       club.name = cleanName;
       club.slug = newSlug;
+    }
+    if (organizationType !== undefined) {
+      const allowedTypes = ['CLUB', 'SOCIETY', 'TEMPORARY_TEAM'];
+      if (!allowedTypes.includes(organizationType)) {
+        return next(new AppError('Invalid organizationType. Must be CLUB, SOCIETY, or TEMPORARY_TEAM.', 400));
+      }
+      if (organizationType === 'TEMPORARY_TEAM') {
+        const nextValidUntil = validUntil !== undefined ? (validUntil ? new Date(validUntil) : null) : club.validUntil;
+        if (!nextValidUntil || Number.isNaN(nextValidUntil.getTime()) || nextValidUntil <= new Date()) {
+          return next(new AppError('TEMPORARY_TEAM requires a valid future validUntil date.', 400));
+        }
+      }
+      club.organizationType = organizationType;
     }
     if (department !== undefined) club.department = department;
     if (scope !== undefined) club.scope = scope;

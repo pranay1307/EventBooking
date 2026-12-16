@@ -104,6 +104,17 @@ describe('API Integration: Master QA Final Corrections (Stages 1-5)', () => {
       Venue.create({ name: 'QA Main Hall', block: 'Block A', capacity: 100 })
     ]);
 
+    // QA-042: Admin updates organizationType CLUB -> SOCIETY and persists it
+    const updateClubTypeRes = await adminClient.put(`/clubs/${clubA._id}`, {
+      organizationType: 'SOCIETY'
+    });
+    assert.equal(updateClubTypeRes.status, 200);
+    assert.equal(updateClubTypeRes.data.data.organizationType, 'SOCIETY');
+
+    const clubsPublicList = await cseClient.get('/clubs?organizationType=SOCIETY');
+    assert.equal(clubsPublicList.status, 200);
+    assert.ok(clubsPublicList.data.data.some((c) => c._id === String(clubA._id) && c.organizationType === 'SOCIETY'));
+
     // QA-019: Appoint Club Head -> dispatches tracked CLUB_HEAD_APPOINTMENT email
     const appointRes = await adminClient.post(`/clubs/${clubA._id}/heads`, { userId: headUser._id });
     assert.equal(appointRes.status, 200);
@@ -198,6 +209,37 @@ describe('API Integration: Master QA Final Corrections (Stages 1-5)', () => {
 
     const cseRegRes = await cseClient.post(`/registrations/events/${clubAEvent._id}`);
     assert.equal(cseRegRes.status, 201);
+
+    // QA-003: Draft creation with structured eligibilityCriteria persists & survives partial edit
+    const draftCreateRes = await headClient.post('/events', {
+      title: 'QA MCA Eligibility Draft',
+      description: 'Draft event verifying structured eligibilityCriteria persistence across draft edits.',
+      category: 'Workshop',
+      department: 'CSE',
+      clubId: clubA._id,
+      venueId: venue._id,
+      startDate: new Date(now + 12 * 86400000).toISOString(),
+      endDate: new Date(now + 12 * 86400000 + 7200000).toISOString(),
+      registrationDeadline: new Date(now + 11 * 86400000).toISOString(),
+      maxCapacity: 40,
+      isDraft: true,
+      eligibilityCriteria: {
+        allowedCourses: ['MCA'],
+        allowedDepartments: ['CSE'],
+        allowedYears: [2]
+      }
+    });
+    assert.equal(draftCreateRes.status, 201);
+    assert.deepEqual(draftCreateRes.data.data.eligibilityCriteria.allowedCourses, ['MCA']);
+    assert.deepEqual(draftCreateRes.data.data.eligibilityCriteria.allowedDepartments, ['CSE']);
+    assert.deepEqual(draftCreateRes.data.data.eligibilityCriteria.allowedYears, [2]);
+
+    const draftEditRes = await headClient.put(`/events/${draftCreateRes.data.data._id}`, {
+      title: 'QA MCA Eligibility Draft Edited'
+    });
+    assert.equal(draftEditRes.status, 200);
+    assert.deepEqual(draftEditRes.data.data.eligibilityCriteria.allowedCourses, ['MCA']);
+    assert.deepEqual(draftEditRes.data.data.eligibilityCriteria.allowedYears, [2]);
 
     // QA-033: Controlled Event Amendment Workflow
     const amendRes = await headClient.post(`/events/${clubAEvent._id}/amendment`, {
