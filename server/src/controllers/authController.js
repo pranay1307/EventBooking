@@ -693,6 +693,10 @@ export const verifyPasswordResetOtp = catchAsync(async (req, res, next) => {
   }
 
   if (new Date() > new Date(user.passwordResetOtpExpires)) {
+    await User.updateOne(
+      { _id: user._id },
+      { $unset: { passwordResetOtpDigest: '', passwordResetOtpChallengeId: '', passwordResetOtpExpires: '', passwordResetOtpAttempts: '' } }
+    );
     return next(new AppError('This verification code has expired (5-minute limit). Please request a new code.', 400));
   }
 

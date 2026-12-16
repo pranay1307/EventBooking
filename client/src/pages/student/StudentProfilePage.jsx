@@ -126,9 +126,6 @@ export const StudentProfilePage = () => {
     }
   };
 
-  const yearOptions = campusConfig.academicYears || [1, 2, 3, 4];
-  const sectionOptions = campusConfig.sections || ['A', 'B', 'C', 'D', 'E', 'F'];
-
   return (
     <div className="p-6 sm:p-8 max-w-4xl mx-auto space-y-8">
       <div>

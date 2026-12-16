@@ -583,5 +583,33 @@ describe('API Integration: Master QA Final Corrections (Stages 1-5)', () => {
     assert.equal(approve2Res.data.data.amendmentHistory.length, 2);
     assert.equal(approve2Res.data.data.amendmentHistory[0].status, 'REJECTED');
     assert.equal(approve2Res.data.data.amendmentHistory[1].status, 'APPROVED');
+
+    // Stage 8: Password recovery fields are never leaked & expired OTP is rejected and cleaned up
+    const meRes = await studentClient.get('/auth/me');
+    assert.equal(meRes.status, 200);
+    assert.equal(meRes.data.data.password, undefined);
+    assert.equal(meRes.data.data.passwordResetToken, undefined);
+    assert.equal(meRes.data.data.passwordResetExpires, undefined);
+    assert.equal(meRes.data.data.passwordResetOtpDigest, undefined);
+
+    await User.updateOne(
+      { _id: legacyStudent._id },
+      {
+        $set: {
+          passwordResetOtpDigest: 'expired-digest',
+          passwordResetOtpChallengeId: 'expired-challenge',
+          passwordResetOtpExpires: new Date(Date.now() - 60000)
+        }
+      }
+    );
+    const expiredOtpRes = await new TestApiClient(baseUrl).post('/auth/verify-reset-otp', {
+      email: 'legacy@kiet.edu',
+      otp: '123456'
+    });
+    assert.equal(expiredOtpRes.status, 400);
+
+    const cleanedUser = await User.findById(legacyStudent._id).select('+passwordResetOtpDigest +passwordResetOtpExpires');
+    assert.equal(cleanedUser.passwordResetOtpDigest, undefined);
+    assert.equal(cleanedUser.passwordResetOtpExpires, undefined);
   });
 });

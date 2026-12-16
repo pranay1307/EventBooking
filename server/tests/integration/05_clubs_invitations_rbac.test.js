@@ -130,14 +130,17 @@ describe('API Integration: Clubs, Atomic Invitations, Scoped RBAC & Temporary Vo
     assert.equal(clubBRes.status, 201);
     const clubBId = clubBRes.data.data._id;
 
-    const expiredTeamRes = await adminClient.post('/clubs', {
+    const expiredTeam = await Club.create({
       name: 'Past Fest Committee',
+      slug: 'past-fest-committee',
       description: 'Temporary team whose validity has already elapsed.',
       organizationType: 'TEMPORARY_TEAM',
-      validUntil: new Date(Date.now() - 24 * 3600 * 1000).toISOString()
+      scope: 'CAMPUS',
+      validUntil: new Date(Date.now() - 24 * 3600 * 1000),
+      createdBy: admin._id,
+      status: 'ACTIVE'
     });
-    assert.equal(expiredTeamRes.status, 201);
-    const expiredTeamId = expiredTeamRes.data.data._id;
+    const expiredTeamId = String(expiredTeam._id);
 
     const venueRes = await adminClient.post('/venues', {
       name: 'Seminar Hall 1',
