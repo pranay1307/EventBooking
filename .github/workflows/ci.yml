@@ -20,6 +20,13 @@ jobs:
       - name: Lint frontend
         run: npm --prefix client run lint
       - name: Run backend unit tests
+        env:
+          NODE_ENV: test
+          EMAIL_MODE: test
+          MONGO_URI: mongodb://127.0.0.1:27017/eventnest_unit_test
+          JWT_ACCESS_SECRET: unit-test-only-jwt-placeholder
+          QR_SIGNING_SECRET: unit-test-only-qr-placeholder
+          OTP_SECRET: unit-test-only-otp-placeholder
         run: npm --prefix server run test:unit
       - name: Build frontend production bundle
         run: npm --prefix client run build
