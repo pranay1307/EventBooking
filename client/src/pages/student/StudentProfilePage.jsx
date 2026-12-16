@@ -90,12 +90,7 @@ export const StudentProfilePage = () => {
     try {
       await api.put('/users/profile', {
         fullName: formData.fullName.trim(),
-        phoneNumber: formData.phoneNumber.replace(/\s+/g, '').trim(),
-        year: formData.year ? Number(formData.year) : undefined,
-        section: formData.section ? formData.section.trim().toUpperCase() : undefined,
-        ...(!user?.universityRollNo && formData.universityRollNo
-          ? { universityRollNo: formData.universityRollNo.trim().toUpperCase() }
-          : {})
+        phoneNumber: formData.phoneNumber.replace(/\s+/g, '').trim()
       });
       await refreshUser();
       setProfileStatus({ type: 'success', msg: 'Profile updated successfully.' });
@@ -141,11 +136,11 @@ export const StudentProfilePage = () => {
         <p className="text-xs text-slate-500 mt-1">Manage personal contact details and account security.</p>
       </div>
 
-      {user && !user.universityRollNo && user.role === 'Student' && (
+      {user && user.role === 'Student' && (!user.universityRollNo || !user.course) && (
         <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center space-x-2.5">
           <AlertTriangle className="w-5 h-5 text-academic-warning flex-shrink-0" />
           <span>
-            Please complete your University Roll Number below to unlock event registration. Once saved, roll number becomes immutable.
+            Your academic identity is incomplete ({[!user.course && 'Program / Course', !user.universityRollNo && 'University Roll Number'].filter(Boolean).join(', ')} missing). Please contact your Campus Administrator to update your academic profile before registering for restricted events.
           </span>
         </div>
       )}
@@ -292,35 +287,58 @@ export const StudentProfilePage = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-600 font-semibold mb-1">
-                  Roll Number {!user?.universityRollNo && user?.role === 'Student' ? '*' : '(Immutable)'}
+                  Roll Number (Read-Only)
                 </label>
                 <input
                   type="text"
-                  disabled={Boolean(user?.universityRollNo) || user?.role === 'Admin'}
-                  required={!user?.universityRollNo && user?.role === 'Student'}
-                  value={formData.universityRollNo}
-                  onChange={(e) => setFormData({ ...formData, universityRollNo: e.target.value })}
-                  placeholder="6-20 alphanumeric"
-                  className={`w-full px-3 py-2 rounded-lg border font-mono uppercase ${
-                    user?.universityRollNo || user?.role === 'Admin'
-                      ? 'border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
-                      : 'border-slate-300 focus:outline-none focus:ring-2 focus:ring-academic-blue'
-                  }`}
+                  disabled
+                  value={user?.universityRollNo || 'Not Assigned'}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-500 font-mono uppercase cursor-not-allowed"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-600 font-semibold mb-1">Department</label>
+                <label className="block text-slate-600 font-semibold mb-1">Program / Course (Read-Only)</label>
                 <input
                   type="text"
                   disabled
-                  value={user?.department || ''}
+                  value={user?.course || 'Not Assigned'}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-slate-600 font-semibold mb-1">Department (Read-Only)</label>
+                <input
+                  type="text"
+                  disabled
+                  value={user?.department || 'Not Assigned'}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-600 font-semibold mb-1">Academic Year (Read-Only)</label>
+                <input
+                  type="text"
+                  disabled
+                  value={user?.year ? `Year ${user.year}` : 'Not Assigned'}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-600 font-semibold mb-1">Section (Read-Only)</label>
+                <input
+                  type="text"
+                  disabled
+                  value={user?.section || 'Not Assigned'}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed"
+                />
+              </div>
+
               <div>
                 <label className="block text-slate-600 font-semibold mb-1">Phone (10 digits)</label>
                 <input
@@ -330,34 +348,6 @@ export const StudentProfilePage = () => {
                   onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-academic-blue"
                 />
-              </div>
-
-              <div>
-                <label className="block text-slate-600 font-semibold mb-1">Academic Year</label>
-                <select
-                  value={formData.year}
-                  onChange={(e) => setFormData({ ...formData, year: e.target.value })}
-                  className="w-full px-2 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-academic-blue"
-                >
-                  <option value="">Select Year</option>
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>Year {y}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-slate-600 font-semibold mb-1">Section</label>
-                <select
-                  value={formData.section}
-                  onChange={(e) => setFormData({ ...formData, section: e.target.value })}
-                  className="w-full px-2 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-academic-blue"
-                >
-                  <option value="">Select</option>
-                  {sectionOptions.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
               </div>
             </div>
 

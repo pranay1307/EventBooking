@@ -383,4 +383,130 @@ describe('API Integration: Master QA Final Corrections (Stages 1-5)', () => {
       config.nodeEnv = prevEnv;
     }
   });
+
+  it('Enforces academic identity read-only for students, Admin academic completion, and structured eligibility', async () => {
+    const [admin, organizer, legacyStudent] = await User.create([
+      {
+        fullName: 'Stage1 Admin',
+        email: 's1admin@kiet.edu',
+        password: 'Password@123',
+        role: ROLES.ADMIN,
+        department: 'Administration',
+        phoneNumber: '9999999990',
+        isEmailVerified: true
+      },
+      {
+        fullName: 'Stage1 Organizer',
+        email: 's1org@kiet.edu',
+        password: 'Password@123',
+        role: ROLES.ORGANIZER,
+        course: 'B.Tech',
+        department: 'MCA',
+        year: 2,
+        section: 'A',
+        universityRollNo: '2100290100901',
+        phoneNumber: '9888888901',
+        isEmailVerified: true
+      },
+      {
+        fullName: 'Legacy Student',
+        email: 'legacy@kiet.edu',
+        password: 'Password@123',
+        role: ROLES.STUDENT,
+        department: 'MCA',
+        year: 2,
+        section: 'C',
+        universityRollNo: '2100290100902',
+        phoneNumber: '9888888902',
+        isEmailVerified: true
+        // course intentionally omitted to simulate legacy profile
+      }
+    ]);
+
+    const loginAs = async (email, password) => {
+      const client = new TestApiClient(baseUrl);
+      const res = await client.post('/auth/login', { email, password });
+      assert.equal(res.status, 200, `Expected login 200 for ${email}, got ${res.status}`);
+      client.accessToken = res.data.data.accessToken;
+      return client;
+    };
+
+    const adminClient = await loginAs('s1admin@kiet.edu', 'Password@123');
+    const studentClient = await loginAs('legacy@kiet.edu', 'Password@123');
+
+    // Student cannot self-modify academic identity fields
+    const selfAcademicRes = await studentClient.put('/users/profile', {
+      fullName: 'Legacy Student',
+      phoneNumber: '9888888902',
+      year: 1,
+      course: 'MCA'
+    });
+    assert.equal(selfAcademicRes.status, 403);
+
+    // Student CAN update allowed personal fields
+    const selfPersonalRes = await studentClient.put('/users/profile', {
+      fullName: 'Legacy Student Updated',
+      phoneNumber: '9888888903'
+    });
+    assert.equal(selfPersonalRes.status, 200);
+    assert.equal(selfPersonalRes.data.data.fullName, 'Legacy Student Updated');
+
+    // Admin can filter incompleteAcademic=true
+    const incompleteRes = await adminClient.get('/admin/users?incompleteAcademic=true');
+    assert.equal(incompleteRes.status, 200);
+    assert.ok(incompleteRes.data.data.some((u) => u._id === String(legacyStudent._id)));
+
+    // Create MCA Year 2 restricted event
+    const venue = await Venue.create({ name: 'MCA Seminar Hall', block: 'Block M', capacity: 80 });
+    const now = Date.now();
+    const mcaEvent = await Event.create({
+      title: 'MCA Year 2 Restricted Event',
+      slug: 'mca-year-2-restricted-event',
+      description: 'Event restricted strictly to MCA Year 2 students.',
+      category: 'Workshop',
+      department: 'MCA',
+      organizerRef: organizer._id,
+      venueRef: venue._id,
+      startDate: new Date(now + 4 * 86400000),
+      endDate: new Date(now + 4 * 86400000 + 3600000),
+      registrationDeadline: new Date(now + 3 * 86400000),
+      maxCapacity: 40,
+      status: EVENT_STATUS.APPROVED,
+      eligibilityCriteria: {
+        allowedCourses: ['MCA'],
+        allowedDepartments: ['MCA'],
+        allowedYears: [2]
+      }
+    });
+
+    // Legacy student missing course is rejected
+    const missingCourseReg = await studentClient.post(`/registrations/events/${mcaEvent._id}`, {});
+    assert.equal(missingCourseReg.status, 403);
+
+    // Admin updates legacy student academic profile to wrong course (B.Tech) -> rejected
+    const wrongCourseUpdate = await adminClient.patch(`/admin/users/${legacyStudent._id}/academic`, {
+      course: 'B.Tech',
+      department: 'CSE',
+      year: 2,
+      section: 'A',
+      reason: 'Testing wrong course rejection'
+    });
+    assert.equal(wrongCourseUpdate.status, 200);
+
+    const wrongCourseReg = await studentClient.post(`/registrations/events/${mcaEvent._id}`, {});
+    assert.equal(wrongCourseReg.status, 403);
+
+    // Admin updates legacy student academic profile to MCA / MCA / Year 2 -> registration succeeds
+    const validCourseUpdate = await adminClient.patch(`/admin/users/${legacyStudent._id}/academic`, {
+      course: 'MCA',
+      department: 'MCA',
+      year: 2,
+      section: 'C',
+      reason: 'Completed legacy student course field'
+    });
+    assert.equal(validCourseUpdate.status, 200);
+
+    const eligibleReg = await studentClient.post(`/registrations/events/${mcaEvent._id}`, {});
+    assert.equal(eligibleReg.status, 201);
+  });
 });

@@ -4,6 +4,7 @@ import {
   reviewProposal,
   getUsers,
   updateUserRole,
+  updateUserAcademicProfile,
   toggleUserStatus,
   getAnalyticsOverview,
   getAuditLogs,
@@ -26,6 +27,7 @@ router.patch('/events/:id/amendment', reviewAmendment);
 
 router.get('/users', getUsers);
 router.patch('/users/:id/role', updateUserRole);
+router.patch('/users/:id/academic', updateUserAcademicProfile);
 router.patch('/users/:id/status', toggleUserStatus);
 
 router.get('/analytics/overview', getAnalyticsOverview);

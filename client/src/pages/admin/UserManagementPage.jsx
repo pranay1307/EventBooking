@@ -22,13 +22,22 @@ export const UserManagementPage = () => {
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [effectiveRoleFilter, setEffectiveRoleFilter] = useState('ALL');
   const [departmentFilter, setDepartmentFilter] = useState('ALL');
+  const [incompleteAcademicOnly, setIncompleteAcademicOnly] = useState(false);
   const [pagination, setPagination] = useState({ currentPage: 1, totalPages: 1, totalItems: 0 });
 
   // Modal actions
   const [targetUser, setTargetUser] = useState(null);
-  const [actionType, setActionType] = useState(null); // 'ROLE_CHANGE' or 'STATUS_TOGGLE'
+  const [actionType, setActionType] = useState(null); // 'ROLE_CHANGE', 'STATUS_TOGGLE', or 'ACADEMIC_EDIT'
   const [newRole, setNewRole] = useState('Organizer');
   const [suspensionReason, setSuspensionReason] = useState('');
+  const [academicForm, setAcademicForm] = useState({
+    course: '',
+    department: '',
+    year: '',
+    section: '',
+    universityRollNo: '',
+    reason: ''
+  });
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
@@ -43,6 +52,7 @@ export const UserManagementPage = () => {
       if (roleFilter !== 'ALL') params.append('role', roleFilter);
       if (effectiveRoleFilter !== 'ALL') params.append('effectiveRole', effectiveRoleFilter);
       if (departmentFilter !== 'ALL') params.append('department', departmentFilter);
+      if (incompleteAcademicOnly) params.append('incompleteAcademic', 'true');
 
       const { data } = await api.get(`/admin/users?${params.toString()}`);
       setUsers(data.data);
@@ -56,7 +66,7 @@ export const UserManagementPage = () => {
 
   useEffect(() => {
     fetchUsers(1);
-  }, [roleFilter, effectiveRoleFilter, departmentFilter]);
+  }, [roleFilter, effectiveRoleFilter, departmentFilter, incompleteAcademicOnly]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -74,6 +84,20 @@ export const UserManagementPage = () => {
     setTargetUser(u);
     setActionType('STATUS_TOGGLE');
     setSuspensionReason('');
+    setErrorMsg(null);
+  };
+
+  const handleOpenAcademicModal = (u) => {
+    setTargetUser(u);
+    setActionType('ACADEMIC_EDIT');
+    setAcademicForm({
+      course: u.course || '',
+      department: u.department || '',
+      year: u.year ? String(u.year) : '',
+      section: u.section || '',
+      universityRollNo: u.universityRollNo || '',
+      reason: ''
+    });
     setErrorMsg(null);
   };
 
@@ -117,6 +141,32 @@ export const UserManagementPage = () => {
       fetchUsers(pagination.currentPage);
     } catch (err) {
       setErrorMsg(err.response?.data?.message || 'Failed to update account status.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmAcademicUpdate = async () => {
+    if (!academicForm.reason.trim()) {
+      setErrorMsg('An administrative reason is required for academic profile updates.');
+      return;
+    }
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await api.patch(`/admin/users/${targetUser._id}/academic`, {
+        course: academicForm.course.trim() || undefined,
+        department: academicForm.department.trim() || undefined,
+        year: academicForm.year ? Number(academicForm.year) : undefined,
+        section: academicForm.section.trim().toUpperCase() || undefined,
+        universityRollNo: academicForm.universityRollNo.trim().toUpperCase() || undefined,
+        reason: academicForm.reason.trim()
+      });
+      setSuccessMsg(`Updated academic profile for ${targetUser.fullName}.`);
+      handleCloseModal();
+      fetchUsers(pagination.currentPage);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Failed to update academic profile.');
     } finally {
       setSubmitting(false);
     }
@@ -200,6 +250,16 @@ export const UserManagementPage = () => {
                 </option>
               ))}
           </select>
+
+          <label className="inline-flex items-center gap-2 text-xs text-slate-700 px-3 py-2 border border-slate-300 rounded-lg bg-white cursor-pointer">
+            <input
+              type="checkbox"
+              checked={incompleteAcademicOnly}
+              onChange={(e) => setIncompleteAcademicOnly(e.target.checked)}
+              className="rounded border-slate-300 text-academic-blue"
+            />
+            Incomplete Academic
+          </label>
         </div>
       </div>
 
@@ -280,7 +340,14 @@ export const UserManagementPage = () => {
                         {isSelf || isTargetAdmin ? (
                           <span className="text-[11px] text-slate-400 italic">Protected</span>
                         ) : (
-                          <div className="inline-flex gap-2">
+                          <div className="inline-flex flex-wrap justify-end gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleOpenAcademicModal(u)}
+                            >
+                              Edit Academic
+                            </Button>
                             <Button
                               size="sm"
                               variant="outline"
@@ -436,6 +503,115 @@ export const UserManagementPage = () => {
               onClick={handleConfirmStatusToggle}
             >
               Confirm {targetUser?.isActive ? 'Suspension' : 'Reactivation'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Academic Identity Edit Modal */}
+      <Modal
+        isOpen={actionType === 'ACADEMIC_EDIT'}
+        onClose={handleCloseModal}
+        title="Edit Academic Identity"
+      >
+        <div className="space-y-4">
+          {errorMsg && (
+            <div className="p-3 bg-red-50 text-academic-error text-xs rounded-lg border border-red-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" /> {errorMsg}
+            </div>
+          )}
+
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Updating academic identity for <strong>{targetUser?.fullName}</strong> ({targetUser?.email}). All changes are recorded in the institutional audit log.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Program / Course</label>
+              <select
+                value={academicForm.course}
+                onChange={(e) => setAcademicForm({ ...academicForm, course: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none"
+              >
+                <option value="">Select Program</option>
+                {(campusConfig.courses || []).map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Department</label>
+              <select
+                value={academicForm.department}
+                onChange={(e) => setAcademicForm({ ...academicForm, department: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none"
+              >
+                <option value="">Select Department</option>
+                {(campusConfig.departments || []).map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Academic Year</label>
+              <select
+                value={academicForm.year}
+                onChange={(e) => setAcademicForm({ ...academicForm, year: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none"
+              >
+                <option value="">Select Year</option>
+                {(campusConfig.years || [1, 2, 3, 4]).map((y) => (
+                  <option key={y} value={y}>Year {y}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Section</label>
+              <select
+                value={academicForm.section}
+                onChange={(e) => setAcademicForm({ ...academicForm, section: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white focus:outline-none"
+              >
+                <option value="">Select Section</option>
+                {(campusConfig.sections || []).map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="text-xs">
+            <label className="block font-semibold text-slate-700 mb-1">University Roll Number</label>
+            <input
+              type="text"
+              value={academicForm.universityRollNo}
+              onChange={(e) => setAcademicForm({ ...academicForm, universityRollNo: e.target.value.toUpperCase() })}
+              placeholder="6-20 alphanumeric"
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono uppercase focus:outline-none"
+            />
+          </div>
+
+          <div className="text-xs">
+            <label className="block font-semibold text-slate-700 mb-1">Audit Reason *</label>
+            <textarea
+              rows={2}
+              value={academicForm.reason}
+              onChange={(e) => setAcademicForm({ ...academicForm, reason: e.target.value })}
+              placeholder="Reason for academic profile update (e.g., Legacy course completion)"
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2">
+            <Button variant="outline" size="sm" onClick={handleCloseModal}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              loading={submitting}
+              onClick={handleConfirmAcademicUpdate}
+            >
+              Save Academic Profile
             </Button>
           </div>
         </div>

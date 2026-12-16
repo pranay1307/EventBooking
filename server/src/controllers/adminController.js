@@ -35,6 +35,7 @@ export const getProposals = catchAsync(async (req, res) => {
     Event.find(query)
       .populate('venueRef', 'name block capacity amenities isAvailable bookingVersion')
       .populate('organizerRef', 'fullName email department phoneNumber')
+      .populate('clubRef', 'name slug logoUrl organizationType')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limitNum),
@@ -207,7 +208,7 @@ export const reviewProposal = catchAsync(async (req, res, next) => {
  * List users with search and role filters
  */
 export const getUsers = catchAsync(async (req, res) => {
-  const { search, role, effectiveRole, department, page = 1, limit = 15 } = req.query;
+  const { search, role, effectiveRole, department, incompleteAcademic, page = 1, limit = 15 } = req.query;
 
   const query = {};
   if (role && role !== 'ALL') {
@@ -215,6 +216,30 @@ export const getUsers = catchAsync(async (req, res) => {
   }
   if (department && department !== 'ALL') {
     query.department = department;
+  }
+  if (incompleteAcademic === 'true') {
+    query.role = { $ne: ROLES.ADMIN };
+    query.$and = [
+      ...(query.$and || []),
+      {
+        $or: [
+          { course: { $exists: false } },
+          { course: null },
+          { course: '' },
+          { department: { $exists: false } },
+          { department: null },
+          { department: '' },
+          { year: { $exists: false } },
+          { year: null },
+          { section: { $exists: false } },
+          { section: null },
+          { section: '' },
+          { universityRollNo: { $exists: false } },
+          { universityRollNo: null },
+          { universityRollNo: '' }
+        ]
+      }
+    ];
   }
   if (search && String(search).trim()) {
     const safeSearch = escapeRegex(String(search).trim().slice(0, 100));
@@ -338,6 +363,113 @@ export const updateUserRole = catchAsync(async (req, res, next) => {
       fullName: targetUser.fullName,
       role: targetUser.role
     }
+  });
+});
+
+export const updateUserAcademicProfile = catchAsync(async (req, res, next) => {
+  const { id } = req.params;
+  const { course, department, year, section, universityRollNo, reason } = req.body;
+
+  if (!reason || String(reason).trim().length < 3) {
+    return next(new AppError('An administrative reason (min 3 characters) is required for academic record changes.', 400));
+  }
+
+  const user = await User.findById(id).select('-password');
+  if (!user) {
+    return next(new AppError('User not found.', 404));
+  }
+
+  if (user.role === ROLES.ADMIN) {
+    return next(new AppError('Administrator accounts do not have student academic profiles.', 400));
+  }
+
+  const campusConfig = await getOrCreateCampusConfig();
+  const nextCourse = course !== undefined ? String(course).trim() : user.course || '';
+  const nextDept = department !== undefined ? String(department).trim() : user.department || '';
+  const nextYear = year !== undefined && year !== '' ? Number(year) : user.year;
+  const nextSection = section !== undefined ? String(section).trim().toUpperCase() : user.section || '';
+  const nextRoll =
+    universityRollNo !== undefined && String(universityRollNo).trim()
+      ? String(universityRollNo).trim().toUpperCase()
+      : user.universityRollNo || '';
+
+  if (nextCourse && Array.isArray(campusConfig.courses) && campusConfig.courses.length > 0 && !campusConfig.courses.includes(nextCourse)) {
+    return next(new AppError(`Invalid Program/Course "${nextCourse}".`, 400));
+  }
+
+  const courseRule =
+    nextCourse && Array.isArray(campusConfig.academicStructure)
+      ? campusConfig.academicStructure.find((r) => r.course === nextCourse)
+      : null;
+
+  const validDepts = courseRule?.departments?.length ? courseRule.departments : campusConfig.departments;
+  const validYears = courseRule?.academicYears?.length ? courseRule.academicYears : campusConfig.academicYears;
+  const validSections = courseRule?.sections?.length ? courseRule.sections : campusConfig.sections;
+
+  if (nextDept && !validDepts.includes(nextDept)) {
+    return next(new AppError(`Department "${nextDept}" is invalid for the selected program.`, 400));
+  }
+  if (nextYear && !validYears.includes(Number(nextYear))) {
+    return next(new AppError(`Academic Year "${nextYear}" is invalid for the selected program.`, 400));
+  }
+  if (nextSection && !validSections.includes(nextSection)) {
+    return next(new AppError(`Section "${nextSection}" is invalid for the selected program.`, 400));
+  }
+  if (nextRoll && !/^[A-Z0-9]{6,20}$/.test(nextRoll)) {
+    return next(new AppError('University roll number must be 6-20 alphanumeric characters.', 400));
+  }
+  if (nextRoll && nextRoll !== user.universityRollNo) {
+    const dup = await User.findOne({ universityRollNo: nextRoll, _id: { $ne: user._id } });
+    if (dup) {
+      return next(new AppError('This university roll number is already assigned to another user.', 409));
+    }
+  }
+
+  const before = {
+    course: user.course || '',
+    department: user.department || '',
+    year: user.year || null,
+    section: user.section || '',
+    universityRollNo: user.universityRollNo || ''
+  };
+
+  const changedFields = [];
+  if (nextCourse !== before.course) { user.course = nextCourse; changedFields.push('course'); }
+  if (nextDept !== before.department) { user.department = nextDept; changedFields.push('department'); }
+  if (Number(nextYear || 0) !== Number(before.year || 0)) { user.year = nextYear; changedFields.push('year'); }
+  if (nextSection !== before.section) { user.section = nextSection; changedFields.push('section'); }
+  if (nextRoll !== before.universityRollNo) { user.universityRollNo = nextRoll; changedFields.push('universityRollNo'); }
+
+  if (changedFields.length === 0) {
+    return next(new AppError('No academic identity changes detected.', 400));
+  }
+
+  await user.save({ validateModifiedOnly: true });
+
+  await recordAuditLog({
+    actorId: req.user._id,
+    targetUserId: user._id,
+    category: 'ACCOUNT',
+    action: 'ACADEMIC_PROFILE_UPDATED',
+    scope: `USER:${user._id}`,
+    metadata: {
+      reason: String(reason).trim(),
+      changedFields,
+      before,
+      after: {
+        course: user.course || '',
+        department: user.department || '',
+        year: user.year || null,
+        section: user.section || '',
+        universityRollNo: user.universityRollNo || ''
+      }
+    }
+  });
+
+  res.status(200).json({
+    success: true,
+    message: `Academic identity updated for ${user.fullName}.`,
+    data: user
   });
 });
 

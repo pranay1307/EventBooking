@@ -42,11 +42,41 @@ export const getProfile = catchAsync(async (req, res, next) => {
 
 export const updateProfile = catchAsync(async (req, res, next) => {
   const { fullName, phoneNumber, avatarUrl, course, year, section, universityRollNo, department } = req.body;
-  const campusConfig = await getOrCreateCampusConfig();
-
   const user = await User.findById(req.user._id).select(SAFE_PROFILE_SELECT);
   if (!user) {
     return next(new AppError('User not found.', 404));
+  }
+
+  // Enforce strict separation between personal info and read-only academic identity
+  if (user.role !== ROLES.ADMIN) {
+    const attemptedAcademicChanges = [];
+    if (course !== undefined && String(course).trim() !== (user.course || '')) {
+      attemptedAcademicChanges.push('course');
+    }
+    if (department !== undefined && String(department).trim() !== (user.department || '')) {
+      attemptedAcademicChanges.push('department');
+    }
+    if (year !== undefined && year !== '' && Number(year) !== Number(user.year)) {
+      attemptedAcademicChanges.push('year');
+    }
+    if (section !== undefined && String(section).trim().toUpperCase() !== (user.section || '').toUpperCase()) {
+      attemptedAcademicChanges.push('section');
+    }
+    if (
+      universityRollNo !== undefined &&
+      String(universityRollNo).trim().toUpperCase() !== (user.universityRollNo || '').toUpperCase()
+    ) {
+      attemptedAcademicChanges.push('universityRollNo');
+    }
+
+    if (attemptedAcademicChanges.length > 0) {
+      return next(
+        new AppError(
+          'Academic identity fields (Program/Course, Department, Academic Year, Section, Roll Number) are read-only and can only be updated by Campus Administration.',
+          403
+        )
+      );
+    }
   }
 
   // Prevent mass-assignment: role, email, and isEmailVerified are never writable here
@@ -74,62 +104,11 @@ export const updateProfile = catchAsync(async (req, res, next) => {
     user.avatarUrl = urlStr;
   }
 
-  const targetCourse = course !== undefined ? String(course).trim() : user.course || '';
-  if (course !== undefined && targetCourse !== '') {
-    if (Array.isArray(campusConfig.courses) && campusConfig.courses.length > 0 && !campusConfig.courses.includes(targetCourse)) {
-      return next(new AppError('Please select a valid academic program/course.', 400));
-    }
-    user.course = targetCourse;
-  }
-
-  const courseRule =
-    (user.course || targetCourse) && Array.isArray(campusConfig.academicStructure)
-      ? campusConfig.academicStructure.find((r) => r.course === (user.course || targetCourse))
-      : null;
-  const validYears = courseRule?.academicYears?.length ? courseRule.academicYears : campusConfig.academicYears;
-  const validSections = courseRule?.sections?.length ? courseRule.sections : campusConfig.sections;
-  const validDepts = courseRule?.departments?.length ? courseRule.departments : campusConfig.departments;
-
-  if (year !== undefined && year !== '') {
-    const numericYear = Number(year);
-    if (!validYears.includes(numericYear)) {
-      return next(new AppError('Please select a valid academic year for your program.', 400));
-    }
-    user.year = numericYear;
-  }
-
-  if (section !== undefined && section !== '') {
-    const cleanSection = String(section).trim().toUpperCase();
-    if (!validSections.includes(cleanSection)) {
-      return next(new AppError('Please select a valid section for your program.', 400));
-    }
-    user.section = cleanSection;
-  }
-
-  // One-time completion mechanism for legacy incomplete student records
-  if (!user.universityRollNo && universityRollNo !== undefined && String(universityRollNo).trim()) {
-    const cleanRoll = String(universityRollNo).trim().toUpperCase();
-    if (!ROLL_REGEX.test(cleanRoll)) {
-      return next(new AppError('University roll number must be 6-20 alphanumeric characters.', 400));
-    }
-    const existingRoll = await User.findOne({ universityRollNo: cleanRoll, _id: { $ne: user._id } });
-    if (existingRoll) {
-      return next(new AppError('This university roll number is already registered.', 409));
-    }
-    user.universityRollNo = cleanRoll;
-  }
-
-  if (department !== undefined && department !== '' && user.role !== ROLES.ADMIN) {
-    if (!user.department && validDepts.includes(String(department).trim())) {
-      user.department = String(department).trim();
-    }
-  }
-
   await user.save({ validateModifiedOnly: true });
 
   res.status(200).json({
     success: true,
-    message: 'Profile updated successfully.',
+    message: 'Personal profile updated successfully.',
     data: serializeProfile(user)
   });
 });
