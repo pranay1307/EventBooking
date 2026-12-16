@@ -1,55 +1,17 @@
-# EventNest — Regression & Verification Test Report
+# EventNest — Final Acceptance Regression Report
 
-**Report Date:** 2026-12-11 (Targeted Gap-Closure Final)  
-**Branch:** `eventnest-final-corrections`  
-**Main Database (`eventnext`):** Untouched (preserved)  
-**Test Database (`eventnext_integration_test`):** Isolated via `server/tests/integration/testHarness.js`
+**Date:** 2026-12-16 · **Branch:** `eventnest-final-corrections` · **Main DB (`eventnext`):** Preserved
 
----
+| Check | Command | Result | Notes |
+| :--- | :--- | :--- | :--- |
+| **Backend Unit Tests** | `npm --prefix d:\EventNest\server run test:unit` | **21 / 21 PASS** (`5` suites, `0` failed, `0` skipped) | Auth, lifecycle, IDOR, QR HMAC, capacity, venue OCC |
+| **Backend Integration Tests** | `npm --prefix d:\EventNest\server run test:integration` (`eventnext_integration_test`) | **12 / 12 PASS** (`8` suites, `0` failed, `0` skipped, `101.9s`) | Zero Mongoose deprecation warnings; covers `QA-001`, `QA-003` draft persistence, `QA-033`, `QA-036`, `QA-042` |
+| **Frontend ESLint** | `npm --prefix d:\EventNest\client run lint` | **0 errors, 9 warnings** | No unused variables in modified pages; 6 `exhaustive-deps` + 3 `html5-qrcode` callback args |
+| **Frontend Production Build** | `npm --prefix d:\EventNest\client run build` (`vite v8.4.2`) | **PASS** (`2,032` modules in `2.80s`) | `index.js` = `114.57 kB` (`25.22 kB` gzip) vs `788.98 kB` baseline |
+| **Dependency Audit (Prod)** | `npm audit --prefix d:\EventNest --omit=dev` | **0 vulnerabilities** | Clean |
+| **Dependency Audit (Full)** | `npm audit --prefix d:\EventNest` | **2 moderate (dev-only)** | `nodemon` $\rightarrow$ `minimatch` (not deployed in production) |
 
-## 1. Backend Unit Tests (`npm --prefix d:\EventNest\server run test:unit`)
-- **Result:** **21 / 21 PASS** (`5` suites, `0` failed, `0` skipped, `3,451.53ms`)
-- **Coverage:** Auth role enforcement, domain policy, bcrypt hashing, SHA-256 token hashing, proposal state machine, IDOR guard, HMAC-SHA256 QR signing/tamper/wrong-event/duplicate check-in, capacity limits, venue interval overlap & OCC.
-
-## 2. Backend Integration Tests (`npm --prefix d:\EventNest\server run test:integration`)
-- **Database Isolation Proof (`server/tests/integration/testHarness.js`):**
-  - Refuses to run in `NODE_ENV=production`.
-  - Uses `process.env.MONGO_TEST_URI || process.env.MONGO_URI || config.mongoUri` with explicit `{ dbName: 'eventnext_integration_test' }`.
-  - Enforces runtime guard: `if (mongoose.connection.name !== TEST_DB_NAME || mongoose.connection.name === 'eventnext') throw new Error('SAFETY ABORT...')`.
-  - `cleanTestDatabase()` re-verifies `mongoose.connection.name === 'eventnext_integration_test'` before clearing collections.
-  - Forces `EMAIL_MODE = 'test'` so no real emails are sent to campus users.
-- **Latest Run Result:** **12 / 12 PASS** (`8` suites, `0` failed, `0` skipped, `132,213.39ms`):
-  1. `01_auth_register_otp.test.js` (`3/3` PASS)
-  2. `02_auth_sessions_profile.test.js` (`2/2` PASS)
-  3. `03_events_venues_occ.test.js` (`1/1` PASS)
-  4. `04_registration_qr_dynamic.test.js` (`1/1` PASS)
-  5. `05_clubs_invitations_rbac.test.js` (`1/1` PASS)
-  6. `06_media_ownership_validation.test.js` (`1/1` PASS)
-  7. `07_recovery_notifications_feedback_config.test.js` (`1/1` PASS)
-  8. `08_qa_final_corrections.test.js` (`2/2` PASS — includes optional empty `designation === ''` check, `TEMP_ORGANIZER`/`VOLUNTEER` scope & expiry, `allowedCourses`/`allowedDepartments` eligibility, controlled amendments, `EXPIRED` passes, IST CSV export, `ANNOUNCEMENT` & `CLUB_HEAD_APPOINTMENT` `EmailDeliveryLog` tracking, `academicStructure` enforcement, and `QA-036` prod error sanitization)
-
-## 3. Dependency Audit (`npm audit`)
-- **Before Upgrades:**
-  - Full: `9` vulnerabilities (`2` critical, `3` high, `4` moderate)
-  - Production (`--omit=dev`): `5` vulnerabilities (`2` critical, `2` high, `1` moderate)
-- **After Upgrades (`mongoose@9.13.4`, `nodemailer@10.6.6`, `react-router-dom@7.18.7`, `vite@8.4.2`, `@vitejs/plugin-react@6.3.1`):**
-  - Full: `2` moderate (`nodemon` -> `minimatch` **dev-only** file watcher; not bundled or deployed in production)
-  - Production (`--omit=dev`): **`0` vulnerabilities**
-
-## 4. Frontend Lint & Production Build
-- **ESLint (`npm --prefix d:\EventNest\client run lint`):** **0 errors**, **7 warnings** (reduced from `22` warnings; remaining 7 are 4 intentional mount/filter `exhaustive-deps` and 3 `html5-qrcode` callback params).
-- **Production Build (`npm --prefix d:\EventNest\client run build` with Vite `v8.4.2`):** **PASS** (`2,030` modules transformed in `5.86s`).
-- **Bundle Size Comparison:**
-  - **Before (`Vite 5`):** Main entry `index.js` = **`788.98 kB`** (`207.76 kB` gzip)
-  - **After (`Vite 8` + `React.lazy` + Rolldown `manualChunks`):**
-    - Main entry `index.js` = **`109.83 kB`** (`23.92 kB` gzip) — **86.1% reduction**
-    - `vendor.js` = `171.85 kB` (`56.88 kB` gzip)
-    - `ui.js` = `187.61 kB` (`64.35 kB` gzip)
-    - `qr.js` = `389.68 kB` (`115.82 kB` gzip, lazy-loaded only on ticket/scanner routes)
-    - Route chunks (including new `ClubsDirectoryPage` `6.82 kB`): `2.28 kB` – `24.61 kB` each
-
-## 5. CI, SMTP, Browser & Device Verification Status
-- **GitHub Actions CI (`.github/workflows/ci.yml`):** Updated with supported `steps.integration-env.outputs.enabled == 'true'` guard (not yet executed on GitHub runner).
-- **SMTP (`npm --prefix d:\EventNest\server run verify:smtp`):** **VERIFIED** (`smtp.gmail.com:587`, STARTTLS).
-- **Browser E2E / Responsive Viewport Testing (`360px–1366px`):** **PENDING / MANUAL VERIFICATION REQUIRED** (`chrome_devtools` MCP unavailable).
-- **Physical Mobile Camera QR Scanning, Real Gmail Inbox Delivery & Live Vercel/Render Deployment:** **PENDING / MANUAL VERIFICATION REQUIRED**.
+## Verification Boundaries (Honest Separation)
+- **Automated Verification Passed:** All backend unit (`21/21`), backend integration (`12/12` on isolated `eventnext_integration_test`), ESLint (`0` errors), Vite build (`2,032` modules), and production `npm audit` (`0` vulnerabilities).
+- **Manual Verification Pending (Requires Owner Browser/Device):** Responsive UI (`360px–1920px`), `Navbar` dropdown & unread badge visual sync, `Request Amendment` UI flow, `EligibilityCriteriaEditor` draft/edit UI flow, `Toast` visual placement, physical mobile camera QR over HTTPS, real Gmail inbox delivery.
+- **Owner Configuration Required:** MongoDB Atlas IAM/IP hardening (`QA-037`, `QA-038`), `client/vercel.json` Render URL update (`QA-039`).

@@ -1,25 +1,18 @@
 # EventNest — Implementation Progress Checkpoint
 
-**Current Branch:** `eventnest-final-corrections`  
-**Baseline Commit:** `53a9d04` (Original `main` and `backup-before-qa-corrections` preserved)  
-**Latest Stage:** Stage 9 Documentation & Final Pause for Owner Review  
+**Branch:** `eventnest-final-corrections`  
+**Status:** Stabilization Stages 1–8 Complete — Paused for Owner Review  
 
----
+## Stabilization Checkpoints (Latest First)
+- **`cbb30ec`** — Stage 6: Replaced all 17 deprecated Mongoose `new: true` options with `returnDocument: 'after'`; verified EventNest / KIET branding.
+- **`dde9384`** — Stage 5: Compact `Navbar` profile dropdown, synced red unread notification badges (`99+` cap) across `Navbar` & `DashboardLayout`, `Toast.jsx` notification system, and `EventCard` status/title-case polish.
+- **`82d367e`** — Stage 4: Role-dependent required labels for `TEMP_ORGANIZER`/`VOLUNTEER` in `ClubHeadDashboard`, enriched `ProposalReviewPage` inspection modal (club logo, structured eligibility, gallery, conflicts, original vs. proposed diff).
+- **`b0341aa`** — Stage 3: Fixed `organizationType` persistence (`CLUB` $\leftrightarrow$ `SOCIETY` $\leftrightarrow$ `TEMPORARY_TEAM`) in `clubController.js` (`QA-042`) + draft `eligibilityCriteria` & `QA-042` integration assertions.
+- **`c34bd8e`** — Stage 2: Added Request Amendment button & modal for upcoming `APPROVED` events in `ManageEventsPage.jsx` (`QA-033`).
+- **`1921025`** — Stage 1: Fixed `createProposal` dropping `eligibilityCriteria`, created reusable `EligibilityCriteriaEditor.jsx`, wired into `CreateEventPage` & `EditEventPage`, added missing-course registration guidance (`QA-003`).
+- *(Prior checkpoints: `725b896`, `a359c37`, `8840f84`, `b78eb8b`, `db39143`, `7f7b338`, `4b0d7d0`, `22cbf14`, `76058fb`, `56ccb82`)*
 
-## Completed Git Checkpoints on `eventnest-final-corrections`
-1. **`56ccb82`** — Stage 1: Dependency upgrades (`mongoose@9.13.4`, `nodemailer@10.6.6`, `react-router-dom@7.18.7`, `vite@8.4.2`), strict `TEMP_ORGANIZER`/`VOLUNTEER` scope & expiry validation, production `errorMiddleware` sanitization, Atlas hardening docs.
-2. **`76058fb`** — Stage 2: Structured `academicStructure`, `User.course`, `Event.eligibilityCriteria`, Club Head appointment email tracking (`EmailDeliveryLog`), Admin club logos, effective role filters, per-user club selection persistence.
-3. **`22cbf14`** — Stage 3: Event `scope` filters (`ALL/MY/CLUB/ASSIGNED/HISTORICAL`), completed-event cancel guard, Admin proposal inspection modal, controlled `pendingAmendment` workflow.
-4. **`4b0d7d0`** — Stage 4: Expired pass status & QR omission, `512x512` PNG QR export, `Html5Qrcode.scanFile` image decoding, `ScannerHubPage` auth scope, `Asia/Kolkata` (IST) CSV timestamps.
-5. **`7f7b338`** — Stage 5: Tracked `broadcastAnnouncement` email dispatch (`EmailDeliveryLog`), deduplicated recipients, singular/plural analytics labels.
-6. **`db39143`** — Stage 6: Responsive `DashboardLayout` drawer & `min-w-0 overflow-x-hidden`, viewport-bounded scrollable `Modal`, responsive `ClubHeadDashboard` header.
-7. **`b78eb8b`** — Stage 7: Route-level `React.lazy` code splitting reducing main JS entry from `788.98 kB` (`207.76 kB` gzip) to `108.38 kB` (`23.68 kB` gzip).
-8. **`8840f84`** — Stage 8: GitHub Actions CI workflow (`.github/workflows/ci.yml`), `08_qa_final_corrections.test.js`, fixed `verifyToken` `course` selection, `ApprovalLog` `action` field, and `AuditLog` `'EVENT'` category; **8/8 integration suites (12/12 tests) PASS**.
-9. **Stage 9 Checkpoint** — Synchronized `IMPLEMENTATION_PLAN.md`, `QA_TRACKER.md`, `IMPLEMENTATION_PROGRESS.md`, `REGRESSION_TEST_REPORT.md`, and `README.md`.
-
----
-
-## Owner Actions Required Before Production Sign-Off
-1. **MongoDB Atlas Hardening (`QA-037`, `QA-038`):** Create least-privilege `readWrite` users (`eventnest_prod_app`, `eventnest_ci_test`), restrict `0.0.0.0/0` IP allowlist, and enable backups (`DEPLOYMENT_GUIDE.md` Section 5).
-2. **Manual Browser & Physical Device Checks:** Verify `360px–1366px` responsive layouts across all 4 workspaces, test `Html5Qrcode.scanFile` with a downloaded `512x512` QR PNG, verify real Gmail inbox delivery, and test physical mobile camera QR scanning over HTTPS staging.
-3. **Merge & Deploy (When Authorized):** Merge `eventnest-final-corrections` into `main` and deploy Frontend (Vercel) + Backend (Render) with production environment variables.
+## Remaining Owner Actions Before Production Deployment
+1. Execute manual browser/responsive & UX checklist (`360px`, `390px`, `768px`, `1024px`, `1366px`, `1920px`).
+2. Complete MongoDB Atlas least-privilege IAM & IP allowlist restriction (`DEPLOYMENT_GUIDE.md` Section 5).
+3. Update `client/vercel.json` backend rewrite destination to production Render URL before deploying.
